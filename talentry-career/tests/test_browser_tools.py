@@ -265,3 +265,67 @@ async def _exercise(tmp_path: Path) -> None:
 
 def test_browser_tools(tmp_path: Path) -> None:
     asyncio.run(_exercise(tmp_path))
+
+
+SLOW_COMBOBOX_HTML = """
+<!doctype html>
+<html>
+  <body>
+    <label for="hear">How did you hear about this job?</label>
+    <input id="hear" role="combobox" aria-expanded="false">
+    <div id="hear-menu" role="listbox" style="display:none">
+      <div role="option">Indeed</div>
+      <div role="option">LinkedIn</div>
+    </div>
+    <script>
+      let clicks = 0;
+      const input = document.getElementById('hear');
+      const menu = document.getElementById('hear-menu');
+      input.addEventListener('click', () => {
+        clicks += 1;
+        // Ignore the first click, like a widget that has not hydrated yet.
+        if (clicks < 2) return;
+        menu.style.display = 'block';
+        input.setAttribute('aria-controls', 'hear-menu');
+        input.setAttribute('aria-expanded', 'true');
+      });
+    </script>
+  </body>
+</html>
+"""
+
+
+async def _open_slow_combobox() -> None:
+    session = BrowserSession(headless=True, channel=CHANNEL)
+    try:
+        await session.start()
+    except PlaywrightError as exc:
+        message = str(exc)
+        if (
+            "Executable doesn't exist" in message
+            or "does not support" in message
+            or "missing dependencies" in message
+            or "is not found" in message
+        ):
+            pytest.skip(f"Playwright browser unavailable: {message}")
+        raise
+
+    try:
+        page = session.page
+        await page.set_content(SLOW_COMBOBOX_HTML)
+        tools = session.tools
+        inspection = await tools.inspect_page()
+        target = find(inspection, tag="input")
+
+        # The first click does nothing; retrying must still find the choices.
+        options = await tools.combobox_options(target.id)
+        assert options == ["Indeed", "LinkedIn"]
+
+        result = await tools.select_combobox(target.id, "LinkedIn")
+        assert result.ok, result.message
+    finally:
+        await session.close()
+
+
+def test_a_combobox_that_ignores_the_first_click_still_opens() -> None:
+    asyncio.run(_open_slow_combobox())

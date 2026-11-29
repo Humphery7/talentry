@@ -792,7 +792,7 @@ class PageTools:
             self._require_visible(info, label)
             self._require_enabled(info, label)
             frame = self.page.frames[self._element_frames[element_id]]
-            await locator.click(timeout=self.timeout_ms)
+            await self._open_dropdown(frame, locator)
             try:
                 return await self._choices(frame, locator)
             finally:
@@ -800,6 +800,29 @@ class PageTools:
                     await locator.press("Escape", timeout=2_000)
         except (ToolError, PlaywrightError):
             return []
+
+    async def _open_dropdown(self, frame: Any, locator: Locator) -> None:
+        """Click a custom dropdown until its menu is really open.
+
+        A React Select style widget ignores clicks until the page has
+        hydrated, and a click on an already-open menu closes it again. Check
+        for a visible listbox after each click, so a slow page is not mistaken
+        for a dropdown with no choices.
+        """
+        for attempt in range(3):
+            with suppress(PlaywrightError):
+                await locator.click(timeout=self.timeout_ms)
+            for _ in range(8):
+                try:
+                    if await frame.locator('[role="listbox"]:visible').count():
+                        return
+                except PlaywrightError:
+                    pass
+                await self.page.wait_for_timeout(250)
+            if attempt < 2:
+                with suppress(PlaywrightError):
+                    await locator.press("Escape", timeout=1_000)
+                await self.page.wait_for_timeout(200)
 
     async def _choices(self, frame: Any, locator: Locator) -> list[str]:
         """The visible options of the dropdown that `locator` opens."""
@@ -852,7 +875,7 @@ class PageTools:
             self._require_visible(info, label)
             self._require_enabled(info, label)
             frame = self.page.frames[self._element_frames[element_id]]
-            await locator.click(timeout=self.timeout_ms)
+            await self._open_dropdown(frame, locator)
 
             full = await self._choices(frame, locator)
             choices = full
@@ -870,7 +893,14 @@ class PageTools:
                         choices = narrowed
                     match = _match_choice(choices, option)
             if match is None:
-                available = ", ".join(full[:20]) or "none"
+                if not full:
+                    # Saying "available options: none" would blame the site
+                    # for a menu that simply did not open.
+                    raise OptionNotFound(
+                        f"Could not open the choices for '{label}'.",
+                        [],
+                    )
+                available = ", ".join(full[:20])
                 raise OptionNotFound(
                     f"Option '{option}' is not available in '{label}'. "
                     f"Available options: {available}.",
