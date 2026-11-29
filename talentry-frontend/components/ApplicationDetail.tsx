@@ -517,14 +517,23 @@ function FieldRow({ field, disabled, onSave }: { field: Field; disabled: boolean
     <label style={{ display: 'grid', gap: 6 }}>
       <span>
         {field.label}{field.required && ' *'}{' '}
-        <span className={field.status === 'draft' ? 'chip' : 'm'} style={field.status === 'draft' ? { marginLeft: 6 } : undefined}>
-          {SOURCE[field.source] ?? field.source}
-        </span>
+        {field.status === 'failed' ? (
+          <span className="chip" style={{ marginLeft: 6 }}>The site did not accept this</span>
+        ) : (
+          <span className={field.status === 'draft' ? 'chip' : 'm'} style={field.status === 'draft' ? { marginLeft: 6 } : undefined}>
+            {SOURCE[field.source] ?? field.source}
+          </span>
+        )}
       </span>
       {fixed ? <span className="m">{field.value} (edit below)</span>
         : field.options?.length ? (
           <select className="f" value={value} disabled={disabled} onChange={event => { setValue(event.target.value); onSave(event.target.value) }}>
-            {!field.required && <option value="">—</option>}
+            {(!value || !field.options.includes(value)) && (
+              <option value={value} disabled>
+                {value ? `“${value}” is not one of the choices — pick one` : 'Choose one'}
+              </option>
+            )}
+            {!field.required && value !== '' && <option value="">—</option>}
             {field.options.map(option => <option key={option}>{option}</option>)}
           </select>
         ) : long ? (
