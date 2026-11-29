@@ -100,7 +100,7 @@ interface CandidateCard {
 }
 
 const MISSING_TABLE = '42P01';
-const EDITABLE = ['needs_input', 'pending_approval', 'approved'];
+const EDITABLE = ['needs_input', 'pending_approval', 'approved', 'failed'];
 const PAUSED = ['needs_input', 'pending_approval'];
 
 function isMissingTable(err: unknown): boolean {

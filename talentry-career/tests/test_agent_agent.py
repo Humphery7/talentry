@@ -34,6 +34,10 @@ class FakeTools:
         self.calls.append(("combobox", element_id, value))
         return ActionResult(ok=True, message="")
 
+    async def combobox_options(self, element_id: str) -> list[str]:
+        self.calls.append(("options", element_id, ""))
+        return []
+
     async def set_checked(
         self, element_id: str, checked: bool
     ) -> ActionResult:
@@ -97,6 +101,8 @@ def agent() -> Agent:
     value.applied = set()
     value.failures = {}
     value.pinned = {}
+    value._options = {}
+    value._reopened = set()
     value.clicked_submit = False
     value.feedback = []
     value._pdfs = {}
@@ -881,3 +887,177 @@ def test_wrong_code_is_asked_again_instead_of_sent_for_review(
     # "the employer rejected your application".
     assert asyncio.run(value.read_outcome(allow_code=False)) == "challenge"
     assert finished == {}
+
+
+class FailingCombobox(FakeTools):
+    """A dropdown that keeps rejecting the candidate's answer."""
+
+    async def select_combobox(
+        self, element_id: str, value: str
+    ) -> ActionResult:
+        self.calls.append(("combobox", element_id, value))
+        return ActionResult(
+            ok=False,
+            message=f"Option '{value}' is not available.",
+            options=["Lagos", "Abuja", "Port Harcourt"],
+        )
+
+
+def _answered_city_agent() -> tuple[Agent, FormField, FormObservation]:
+    value = agent()
+    value.tools = FailingCombobox()
+    city = field(
+        "city",
+        "Location (City)",
+        kind="combobox",
+        action="combobox",
+        required=True,
+    )
+    value.attention = [
+        AttentionItem(
+            id="q-city",
+            kind="question",
+            field_key=city.key,
+            label=city.label,
+            question=f"What should I put for “{city.label}”?",
+            answer="Lagos, Nigeria",
+        )
+    ]
+    observation = FormObservation(
+        url="https://example.com",
+        title="Form",
+        text="",
+        fields=[city],
+    )
+    return value, city, observation
+
+
+def test_a_failed_choice_hands_off_instead_of_asking_again() -> None:
+    value, city, observation = _answered_city_agent()
+
+    first = asyncio.run(value.settle(observation))
+    assert first == [city]
+    # The candidate's answer is still there: the site, not the answer, is
+    # the problem. Re-asking would just produce the same rejected value.
+    assert value.pending() == []
+
+    second = asyncio.run(value.settle(observation))
+    assert second == []
+    assert value.fields[city.key].status == "failed"
+    # The real choices are kept so the review screen can show a picker.
+    assert value.fields[city.key].options == [
+        "Lagos",
+        "Abuja",
+        "Port Harcourt",
+    ]
+
+    manual = [item for item in value.attention if item.kind == "manual"]
+    assert len(manual) == 1
+    assert manual[0].field_key == city.key
+    assert "Lagos" in (manual[0].why or "")
+    assert value.blocked(city) is True
+
+    # Once handed off, the field is not sent back to the model.
+    assert asyncio.run(value.settle(observation)) == []
+    assert value.tools.calls.count(("combobox", "city", "Lagos, Nigeria")) == 2
+
+
+def test_a_retry_forgets_stale_fill_errors() -> None:
+    value, city, _observation = _answered_city_agent()
+    value.warnings = [
+        f"Could not fill “{city.label}”: timeout",
+        f"I could not fill “{city.label}” automatically.",
+        "Check the CV dates.",
+    ]
+    value.attention.append(
+        AttentionItem(
+            id="m-city",
+            kind="manual",
+            field_key=city.key,
+            label=city.label,
+            question=f"I could not fill “{city.label}”.",
+        )
+    )
+
+    value._reset_failures()
+
+    assert value.warnings == ["Check the CV dates."]
+    assert all(item.kind != "manual" for item in value.attention)
+    assert value.blocked(city) is False
+
+
+def test_finish_prepare_reports_failed_when_only_a_handoff_remains(
+    monkeypatch,
+) -> None:
+    from services.agent_applications import agent as module
+
+    value, _city, observation = _answered_city_agent()
+    asyncio.run(value.settle(observation))
+    asyncio.run(value.settle(observation))
+    finished: dict[str, object] = {}
+    logged: list[tuple[str, str]] = []
+
+    class Shot:
+        async def screenshot_jpeg(self) -> bytes:
+            return b"jpeg"
+
+        async def save_storage_state(self) -> dict[str, object]:
+            return {}
+
+    monkeypatch.setattr(module.store, "refresh_attention", lambda *a: [])
+    monkeypatch.setattr(module.store, "checkpoint", lambda *a, **k: None)
+    monkeypatch.setattr(module.store, "event", lambda *a, **k: None)
+    monkeypatch.setattr(
+        module.store,
+        "finish",
+        lambda conn, app, status, **cols: finished.update(status=status),
+    )
+    value.session = Shot()
+    value.log = lambda kind, message, data=None: logged.append((kind, message))
+
+    assert asyncio.run(value.finish_prepare(observation)) == "failed"
+    assert finished == {"status": "failed"}
+    assert logged and logged[0][0] == "failed"
+    # Nothing was put back on the questions screen.
+    assert [item for item in value.pending() if item.kind == "question"] == []
+
+
+def test_an_invalid_select_answer_is_reasked_with_the_real_choices() -> None:
+    value = agent()
+    consent = field(
+        "consent",
+        "Data privacy consent",
+        kind="select",
+        action="select",
+        required=True,
+        options=[
+            FormOption(value="ack", label="I Acknowledge"),
+            FormOption(value="no", label="I Do Not Acknowledge"),
+        ],
+    )
+    value.attention = [
+        AttentionItem(
+            id="q-consent",
+            kind="question",
+            field_key=consent.key,
+            label=consent.label,
+            question=f"What should I put for “{consent.label}”?",
+            answer="Yes",
+        )
+    ]
+    observation = FormObservation(
+        url="https://example.com",
+        title="Form",
+        text="",
+        fields=[consent],
+    )
+
+    todo = asyncio.run(value.settle(observation))
+
+    # The old answer is cleared and the site's real choices are attached, so
+    # the UI shows a picker instead of the free-text box that failed.
+    assert todo == []
+    item = value.attention[0]
+    assert item.answer is None
+    assert item.options == ["I Acknowledge", "I Do Not Acknowledge"]
+    assert item.id in value._reopened

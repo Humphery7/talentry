@@ -14,7 +14,7 @@ const SOURCE: Record<string, string> = {
   site: 'Pre-filled by the site',
   skip: 'Left blank',
 }
-const EDITABLE = ['needs_input', 'pending_approval', 'approved']
+const EDITABLE = ['needs_input', 'pending_approval', 'approved', 'failed']
 
 export default function ApplicationDetail({ id }: { id: string }) {
   const [data, setData] = useState<Detail | null>(null)
@@ -91,12 +91,20 @@ export default function ApplicationDetail({ id }: { id: string }) {
             {data.error ?? 'Something went wrong on the employer’s site.'}
           </p>
           <p className="m" style={{ margin: 0 }}>
-            Nothing you typed is lost. <b>Try again</b> picks up where I stopped, and you will
-            not be asked the same questions again.
+            {manual.length > 0
+              ? 'Nothing was submitted. I could not fill some fields automatically, so it is best to finish this one on the employer’s site — use “Copy my details” below so you do not retype anything. You can also click “Try again” to let me retry.'
+              : 'Nothing you typed is lost. Try again picks up where I stopped, and you will not be asked the same questions again.'}
           </p>
-          <button className="btn" style={{ width: 'auto', padding: '0 24px', marginTop: 14 }} disabled={busy} onClick={() => void act('/retry')}>
-            Try again
-          </button>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12, marginTop: 14 }}>
+            {manual.length > 0 && employerUrl && (
+              <a className="btn" style={{ width: 'auto', padding: '0 24px', textDecoration: 'none' }} href={employerUrl} target="_blank" rel="noreferrer">
+                Open employer’s page
+              </a>
+            )}
+            <button className="btn" style={{ width: 'auto', padding: '0 24px' }} disabled={busy} onClick={() => void act('/retry')}>
+              Try again
+            </button>
+          </div>
         </div>
       )}
 

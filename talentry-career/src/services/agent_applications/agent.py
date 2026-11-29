@@ -230,6 +230,10 @@ class Reject(ValueError):
 class ActionError(RuntimeError):
     """A browser action failed."""
 
+    def __init__(self, message: str, options: list[str] | None = None) -> None:
+        super().__init__(message)
+        self.options = options
+
 
 class StaleApproval(RuntimeError):
     """The approved application changed before submission."""
@@ -254,6 +258,33 @@ def _match_option(options: list[Any], value: str) -> str | None:
         if target and label and (target in label or label in target):
             return getattr(option, "label", "")
     return None
+
+
+def _dedupe_attention(items: list[AttentionItem]) -> list[AttentionItem]:
+    """One item per field, even after several failed runs.
+
+    Older runs appended a fresh unanswered question when a fill failed, so
+    the same three questions could appear three times and the app looked
+    stuck. Keep the first item, but prefer an answer or options found later.
+    """
+    kept: list[AttentionItem] = []
+    seen: dict[tuple[str, str], AttentionItem] = {}
+    for item in items:
+        key = (
+            item.kind,
+            item.field_key
+            or facts.normalize(item.label or item.question),
+        )
+        existing = seen.get(key)
+        if existing is None:
+            seen[key] = item
+            kept.append(item)
+            continue
+        if not existing.answer and item.answer:
+            existing.answer = item.answer
+        if not existing.options and item.options:
+            existing.options = item.options
+    return kept
 
 
 class Agent:
@@ -285,15 +316,22 @@ class Agent:
             except Exception:
                 continue
 
-        self.attention = [
-            AttentionItem.model_validate(item)
-            for item in (application.get("attention") or [])
-        ]
+        self.attention = _dedupe_attention(
+            [
+                AttentionItem.model_validate(item)
+                for item in (application.get("attention") or [])
+            ]
+        )
         self.warnings = list(application.get("warnings") or [])
         self.options = dict(application.get("options") or {})
         self.applied: set[str] = set()
         self.failures: dict[str, int] = {}
         self.pinned: dict[str, int] = {}
+        self._options: dict[str, list[str]] = {}
+        # Questions this run deliberately cleared. `checkpoint` must not
+        # restore their old answers from the database, or the agent would
+        # replay the same rejected answer forever.
+        self._reopened: set[str] = set()
         self.clicked_submit = False
         self.feedback: list[str] = []
         self._tmp = tempfile.TemporaryDirectory()
@@ -337,6 +375,8 @@ class Agent:
             )
         }
         for item in self.attention:
+            if item.id in self._reopened:
+                continue
             current = latest.get(item.id)
             if current and not item.answer and current.get("answer"):
                 item.answer = current["answer"]
@@ -353,7 +393,7 @@ class Agent:
 
     def add_attention(self, item: AttentionItem) -> None:
         for existing in self.attention:
-            if existing.answer or existing.kind != item.kind:
+            if existing.kind != item.kind:
                 continue
             same_field = (
                 existing.field_key is not None
@@ -367,10 +407,57 @@ class Agent:
                 == facts.normalize(item.label)
             )
             if same_field or same_label:
+                # A question asked in an earlier run may predate the choices
+                # this page exposes. Keep the answer but refresh the picker so
+                # the candidate is not asked to type a value the site rejects.
+                if item.options and not existing.options:
+                    existing.options = item.options
+                if item.why and not existing.why:
+                    existing.why = item.why
+                if item.context and not existing.context:
+                    existing.context = item.context
                 return
         self.attention.append(item)
 
-    def manual(self, message: str, why: str | None = None) -> None:
+    def _reset_failures(self) -> None:
+        """A retry is a fresh attempt: old manual notes and failed fills go.
+
+        Every manual note is re-derived during the run if it still applies.
+        Keeping the old ones would make a successful retry look failed.
+        """
+        self.attention = [
+            item for item in self.attention if item.kind != "manual"
+        ]
+        # The old failure text is re-derived too. Leaving it in "Please check"
+        # made a fixed field look broken after a retry.
+        self.warnings = [
+            warning
+            for warning in self.warnings
+            if "could not fill" not in warning.lower()
+        ]
+        for key, entry in list(self.fields.items()):
+            if entry.status != "failed":
+                continue
+            if entry.value:
+                entry.status = "user"
+                entry.note = None
+            else:
+                self.fields.pop(key, None)
+
+    def _field_options(self, field: FormField) -> list[str] | None:
+        cached = self._options.get(field.element_id)
+        if cached:
+            return cached
+        labels = [option.label for option in field.options]
+        return labels or None
+
+    def manual(
+        self,
+        message: str,
+        why: str | None = None,
+        *,
+        field: FormField | None = None,
+    ) -> None:
         for existing in self.attention:
             if existing.kind == "manual" and existing.question == message:
                 return
@@ -378,9 +465,32 @@ class Agent:
             AttentionItem(
                 id=uuid4().hex[:12],
                 kind="manual",
+                field_key=field.key if field else None,
+                label=field.label if field else None,
                 question=message,
                 why=why,
             )
+        )
+
+    def blocked(self, field: FormField) -> bool:
+        """True when a fill already failed for this field in this run.
+
+        The candidate cannot answer their way out of a broken widget, so the
+        field must not go back to the model or the questions screen.
+        """
+        wanted = facts.normalize(field.label)
+        return any(
+            item.kind == "manual"
+            and (
+                (item.field_key is not None and item.field_key == field.key)
+                or (
+                    item.field_key is None
+                    and wanted
+                    and item.label
+                    and facts.normalize(item.label) == wanted
+                )
+            )
+            for item in self.attention
         )
 
     def ask(
@@ -410,7 +520,8 @@ class Agent:
                 why=why,
                 context=field.section,
                 options=options
-                or ([option.label for option in field.options] or None),
+                or self._field_options(field)
+                or None,
                 sensitive=field.sensitive or bool(category),
                 category=category
                 or facts.classify(field.label, field.section or ""),
@@ -658,8 +769,29 @@ class Agent:
                 continue
             try:
                 value = self.coerce(field, item.answer)
-            except NeedUser:
-                item.answer = None
+            except NeedUser as exc:
+                options = exc.options or self._field_options(field)
+                if options:
+                    # Re-ask once with the site's real choices. The UI renders
+                    # a picker, so the candidate cannot type the same rejected
+                    # value again.
+                    item.options = options
+                    item.answer = None
+                    item.why = (
+                        f"“{field.label}” only accepts one of its own "
+                        "options, so pick one below."
+                    )
+                    self._reopened.add(item.id)
+                else:
+                    # No choices to offer: asking again would just replay the
+                    # same answer. Hand the field to the candidate instead.
+                    self.manual(
+                        f"I could not fill “{field.label}”.",
+                        "The employer’s page did not accept this answer and "
+                        "did not show any choices to pick from. Open the "
+                        "employer’s page to finish this field.",
+                        field=field,
+                    )
                 return None
             return self.entry(field, value, "user", "user")
 
@@ -702,6 +834,7 @@ class Agent:
                     self.manual(
                         f"Upload a cover letter for “{field.label}”.",
                         "I could not generate a usable cover letter.",
+                        field=field,
                     )
                 return None
             if "resume" in label or "cv" in label:
@@ -718,6 +851,7 @@ class Agent:
                 self.manual(
                     f"Upload the file requested by “{field.label}”.",
                     "The agent cannot create this document.",
+                    field=field,
                 )
             return None
 
@@ -856,8 +990,79 @@ class Agent:
             result = await self.tools.click_element(field.element_id)
 
         if not result.ok:
-            raise ActionError(result.message)
+            raise ActionError(result.message, result.options)
         self.applied.add(field.key)
+
+    async def _ensure_options(self, observation: FormObservation) -> None:
+        """Open each unanswered dropdown once so questions list real choices.
+
+        A custom dropdown exposes nothing until it is clicked, so a question
+        asked from the field alone could only be answered with free text —
+        which is how "Job Board" and "Yes" ended up being rejected by forms
+        that accept "Career Website" and "I Acknowledge ...".
+        """
+        for field in observation.fields:
+            if field.kind != "combobox":
+                continue
+            if field.element_id in self._options:
+                continue
+            if self.blocked(field):
+                continue
+            entry = self.fields.get(field.key)
+            if entry and entry.status in DONE_STATUSES:
+                continue
+            self._options[field.element_id] = await self.tools.combobox_options(
+                field.element_id
+            )
+
+    def fill_failed(
+        self,
+        field: FormField,
+        entry: PlanField,
+        exc: Exception,
+    ) -> bool:
+        """Record a failed fill. True means retry on the next step.
+
+        After the second failure the field is handed to the candidate. It is
+        deliberately *not* put back on the questions screen: the candidate
+        already gave an answer, so asking again only produces the same
+        rejected answer and an endless retry loop.
+        """
+        self.failures[field.key] = self.failures.get(field.key, 0) + 1
+        if self.failures[field.key] < 2:
+            return True
+
+        self.warn(f"I could not fill “{field.label}” automatically.")
+        entry.status = "failed"
+        entry.note = str(exc)
+
+        options = getattr(exc, "options", None)
+        if options:
+            # Keep the site's real choices on the field so the review screen
+            # can show a picker instead of the free-text box that failed.
+            entry.options = options
+        self.fields[field.key] = entry
+
+        if options:
+            available = ", ".join(f"“{option}”" for option in options[:8])
+            why = (
+                f"The site only offers {available} for this field, so it did "
+                f"not accept “{entry.value}”. Pick one of those choices in "
+                "the answers below and click Try again, or open the "
+                "employer’s page to finish it yourself."
+            )
+        else:
+            why = (
+                "The employer’s page did not accept this answer. Edit it in "
+                "the answers below and click Try again, or open the "
+                "employer’s page to finish this field."
+            )
+        self.manual(
+            f"I could not fill “{field.label}”.",
+            why,
+            field=field,
+        )
+        return False
 
     async def settle(
         self,
@@ -865,6 +1070,8 @@ class Agent:
         *,
         only_approved: bool = False,
     ) -> list[FormField]:
+        if not only_approved:
+            await self._ensure_options(observation)
         todo: list[FormField] = []
         for field in observation.fields:
             entry = self.fields.get(field.key)
@@ -872,6 +1079,10 @@ class Agent:
                 # Keep the answer when the site renamed its field id. This is
                 # still an approved answer: `known()` only reuses the plan.
                 entry = self.known(field)
+            if self.blocked(field):
+                # A failed fill was already reported to the candidate. Sending
+                # it back to the model would just retry the same answer.
+                continue
             if only_approved:
                 if entry is None:
                     if field.required:
@@ -893,26 +1104,17 @@ class Agent:
                 continue
             if entry and entry.status == "skipped":
                 continue
+            if entry and entry.status == "failed":
+                # Already reported to the user by `fill_failed`; retrying the
+                # same value here would just burn steps before failing again.
+                continue
             if entry and entry.status in DONE_STATUSES:
                 if self.matches(field, entry):
                     continue
                 try:
                     await self.apply_entry(field, entry)
                 except (ActionError, ToolError) as exc:
-                    self.failures[field.key] = (
-                        self.failures.get(field.key, 0) + 1
-                    )
-                    if self.failures[field.key] >= 2:
-                        self.warn(
-                            f"Could not fill “{field.label}”: {exc}"
-                        )
-                        self.fields.pop(field.key, None)
-                        self.ask(
-                            field,
-                            f"I could not fill “{field.label}”.",
-                            force=True,
-                        )
-                    else:
+                    if self.fill_failed(field, entry, exc):
                         todo.append(field)
                 continue
 
@@ -924,21 +1126,13 @@ class Agent:
                 try:
                     await self.apply_entry(field, entry)
                 except (ActionError, ToolError) as exc:
-                    self.failures[field.key] = (
-                        self.failures.get(field.key, 0) + 1
-                    )
-                    if self.failures[field.key] >= 2:
-                        self.warn(
-                            f"Could not fill “{field.label}”: {exc}"
-                        )
-                        self.fields.pop(field.key, None)
-                        self.ask(
-                            field,
-                            f"I could not fill “{field.label}”.",
-                            force=True,
-                        )
-                    else:
+                    if self.fill_failed(field, entry, exc):
                         todo.append(field)
+                continue
+
+            if self.blocked(field):
+                # `deterministic` may have just handed this field off (for
+                # example when a select answer matches none of its options).
                 continue
 
             planned = self.fields.get(field.key)
@@ -1097,6 +1291,16 @@ class Agent:
                 )
                 progressed = True
             except (Reject, ActionError, ToolError) as exc:
+                if isinstance(exc, (ActionError, ToolError)):
+                    entry = self.fields.get(field.key)
+                    if entry is not None:
+                        # Same bookkeeping as `settle`: two failures stop the
+                        # retry loop and either re-ask with real options or
+                        # hand the field to the user.
+                        if self.fill_failed(field, entry, exc):
+                            feedback.append(f"{field.label}: {exc}")
+                        progressed = True
+                        continue
                 self.fields.pop(field.key, None)
                 feedback.append(f"{field.label}: {exc}")
         return feedback, progressed
@@ -1270,6 +1474,8 @@ class Agent:
         result = await self.tools.navigate(url)
         if not result.ok:
             raise ActionError(result.message)
+        self._options.clear()
+        self._reset_failures()
 
         feedback: list[str] = []
         stalls = 0
@@ -1349,8 +1555,12 @@ class Agent:
             entry = self.known(field)
             if entry and (
                 entry.status in DONE_STATUSES
-                or entry.status == "skipped"
+                or entry.status in {"skipped", "failed"}
             ):
+                continue
+            if self.blocked(field):
+                # Already handed to the candidate by `fill_failed`; asking
+                # again is exactly the loop this is meant to stop.
                 continue
             if field.required:
                 # One questions screen: never ask the same thing twice.
@@ -1378,19 +1588,41 @@ class Agent:
         ).decode("ascii")
         state = await self.session.save_storage_state()
         pending = self.pending()
-        status = "needs_input" if pending else "pending_approval"
+        questions = [item for item in pending if item.kind == "question"]
+        blockers = [item for item in pending if item.kind == "manual"]
+        error: str | None = None
+        if questions:
+            status = "needs_input"
+        elif blockers:
+            # Nothing left for the candidate to answer: the agent itself is
+            # stuck. Stop here and say why instead of asking the same thing
+            # again and again.
+            status = "failed"
+            error = " ".join(
+                text
+                for text in (
+                    (item.why or item.question or "").strip()
+                    for item in blockers[:3]
+                )
+                if text
+            ) or "Talentry could not finish this application automatically."
+        else:
+            status = "pending_approval"
         store.finish(
             self.conn,
             self.application_id,
             status,
             screenshot=screenshot,
             browser_state=state,
-            error=None,
+            error=error,
         )
-        self.log(
-            "ready",
-            f"Ready for review with {len(pending)} question(s).",
-        )
+        if status == "failed":
+            self.log("failed", error or "Talentry could not finish this form.")
+        else:
+            self.log(
+                "ready",
+                f"Ready for review with {len(questions)} question(s).",
+            )
         return status
 
     async def _read(self) -> FormObservation:

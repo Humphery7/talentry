@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import re
 from collections.abc import Sequence
+from contextlib import suppress
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
@@ -22,7 +23,7 @@ from schemas.browser import (
     PageSignals,
 )
 
-from .errors import SubmitBlocked, ToolError
+from .errors import OptionNotFound, SubmitBlocked, ToolError
 from .safety import BOT_RE, CONFIRM_RE, NEXT_RE, SUBMIT_RE
 
 logger = logging.getLogger(__name__)
@@ -314,6 +315,75 @@ SELECT_OPTIONS_JS = """
   disabled: option.disabled,
 }))
 """
+
+
+def _normalized(text: str) -> str:
+    """Lowercase words only, so "Lagos, Nigeria" matches "Lagos Nigeria"."""
+    return re.sub(
+        r"\s+", " ", re.sub(r"[^\w\s]", " ", (text or "").lower())
+    ).strip()
+
+
+def _search_query(option: str) -> str:
+    """The shortest text that still narrows a filtered dropdown.
+
+    React Select filters on substrings, so a full answer often finds nothing:
+    "Lagos Nigeria" is not a substring of "Lagos, Nigeria". The first word
+    fetches the candidates; the final pick is matched on the whole text.
+    """
+    words = [word for word in _normalized(option).split() if len(word) > 1]
+    return words[0] if words else ""
+
+
+_AFFIRMATIVE = {
+    "yes",
+    "y",
+    "true",
+    "agree",
+    "i agree",
+    "consent",
+    "i consent",
+    "acknowledge",
+    "i acknowledge",
+    "accept",
+    "i accept",
+}
+
+
+def _looks_like_consent(text: str) -> bool:
+    words = _normalized(text)
+    return any(
+        word in words
+        for word in ("acknowledge", "consent", "agree", "accept", "privacy", "terms")
+    )
+
+
+def _match_choice(choices: list[str], answer: str) -> str | None:
+    """The option that means `answer`, tolerating punctuation and prefixes."""
+    target = _normalized(answer)
+    if not target:
+        return None
+    normalised = [(_normalized(choice), choice) for choice in choices]
+    for text, choice in normalised:
+        if text == target:
+            return choice
+    for text, choice in normalised:
+        if text.startswith(target) or target.startswith(text):
+            return choice
+    tokens = target.split()
+    for text, choice in normalised:
+        words = text.split()
+        if all(token in words for token in tokens):
+            return choice
+    # A consent question often has one option that is the acknowledgement
+    # itself, while the candidate answered "Yes".
+    if (
+        len(choices) == 1
+        and target in _AFFIRMATIVE
+        and _looks_like_consent(choices[0])
+    ):
+        return choices[0]
+    return None
 
 
 def _optional_str(value: Any) -> str | None:
@@ -714,8 +784,8 @@ class PageTools:
         except (ToolError, PlaywrightError) as exc:
             return self._failure(element_id, exc)
 
-    async def select_combobox(self, element_id: str, option: str) -> ActionResult:
-        """Open a custom dropdown, type the option, and click the match."""
+    async def combobox_options(self, element_id: str) -> list[str]:
+        """Read the choices a custom dropdown offers, without choosing one."""
         try:
             locator, info = await self._require_element(element_id)
             label = self._label(info, element_id)
@@ -724,17 +794,91 @@ class PageTools:
             frame = self.page.frames[self._element_frames[element_id]]
             await locator.click(timeout=self.timeout_ms)
             try:
-                await locator.fill(option, timeout=2_000)
+                return await self._choices(frame, locator)
+            finally:
+                with suppress(PlaywrightError):
+                    await locator.press("Escape", timeout=2_000)
+        except (ToolError, PlaywrightError):
+            return []
+
+    async def _choices(self, frame: Any, locator: Locator) -> list[str]:
+        """The visible options of the dropdown that `locator` opens."""
+        controls = await locator.get_attribute("aria-controls")
+        box = (
+            frame.locator(f'[id="{controls}"]')
+            if controls
+            else frame.locator('[role="listbox"]:visible').last
+        )
+        try:
+            await box.wait_for(state="visible", timeout=3_000)
+        except PlaywrightError:
+            return []
+        items = box.locator('[role="option"]')
+        choices: list[str] = []
+        for index in range(await items.count()):
+            item = items.nth(index)
+            try:
+                if not await item.is_visible():
+                    continue
+                text = (await item.inner_text()).strip()
             except PlaywrightError:
-                await locator.press_sequentially(option, delay=20)
-            choice = frame.get_by_role(
-                "option",
-                name=re.compile(re.escape(option), re.IGNORECASE),
-            ).first
-            await choice.wait_for(state="visible", timeout=3_000)
-            await choice.click(timeout=self.timeout_ms)
+                continue
+            if text and text not in choices:
+                choices.append(text)
+        return choices
+
+    async def _click_choice(self, frame: Any, match: str) -> None:
+        target = _normalized(match)
+        options = frame.locator('[role="option"]')
+        for index in range(await options.count()):
+            item = options.nth(index)
+            try:
+                if not await item.is_visible():
+                    continue
+                if _normalized(await item.inner_text()) == target:
+                    await item.click(timeout=self.timeout_ms)
+                    return
+            except PlaywrightError:
+                continue
+        raise ToolError(
+            f"Option '{match}' disappeared before it could be clicked."
+        )
+
+    async def select_combobox(self, element_id: str, option: str) -> ActionResult:
+        """Pick an option in a custom dropdown by its text, not its DOM id."""
+        try:
+            locator, info = await self._require_element(element_id)
+            label = self._label(info, element_id)
+            self._require_visible(info, label)
+            self._require_enabled(info, label)
+            frame = self.page.frames[self._element_frames[element_id]]
+            await locator.click(timeout=self.timeout_ms)
+
+            full = await self._choices(frame, locator)
+            choices = full
+            match = _match_choice(choices, option)
+            if match is None:
+                query = _search_query(option)
+                if query and _normalized(query) != _normalized(option):
+                    try:
+                        await locator.fill(query, timeout=2_000)
+                    except PlaywrightError:
+                        await locator.press_sequentially(query, delay=20)
+                    await self.page.wait_for_timeout(500)
+                    narrowed = await self._choices(frame, locator)
+                    if narrowed:
+                        choices = narrowed
+                    match = _match_choice(choices, option)
+            if match is None:
+                available = ", ".join(full[:20]) or "none"
+                raise OptionNotFound(
+                    f"Option '{option}' is not available in '{label}'. "
+                    f"Available options: {available}.",
+                    full,
+                )
+            await self._click_choice(frame, match)
             return await self._success(
-                f"Selected '{option}' in '{label}'.",
+                f"Selected '{match}' in '{label}'.",
                 element_id,
             )
         except (ToolError, PlaywrightError) as exc:
@@ -864,4 +1008,5 @@ class PageTools:
             message=message,
             element_id=element_id,
             url=self.page.url,
+            options=getattr(exc, "options", None),
         )

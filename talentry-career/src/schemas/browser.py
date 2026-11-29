@@ -81,3 +81,5 @@ class ActionResult(BaseModel):
     element_id: str | None = None
     url: str | None = None
     title: str | None = None
+    # Set when a dropdown rejected a value: the choices it does accept.
+    options: list[str] | None = None
