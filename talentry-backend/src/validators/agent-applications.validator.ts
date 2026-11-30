@@ -47,8 +47,19 @@ export function parseDocumentVersion(raw: unknown): number | undefined {
 export function parseAnswers(body: Input = {}): {
   answers: { id: string; answer: string }[];
 } {
-  const list = body.answers;
-  if (!Array.isArray(list) || list.length === 0 || list.length > 50) {
+  const raw = body.answers;
+  // The UI sends [{ id, answer }]. A plain { id: answer } map is accepted too:
+  // an older build of the code screen sent that shape, and rejecting it made
+  // every emailed security code look invalid.
+  const list = Array.isArray(raw)
+    ? raw
+    : raw && typeof raw === 'object'
+      ? Object.entries(raw as Record<string, unknown>).map(([id, answer]) => ({
+          id,
+          answer,
+        }))
+      : null;
+  if (!list || list.length === 0 || list.length > 50) {
     throw new HttpError(400, 'answers must be a non-empty list.');
   }
   const answers = list.map((raw) => {

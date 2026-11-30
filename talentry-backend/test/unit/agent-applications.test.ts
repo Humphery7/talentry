@@ -271,7 +271,13 @@ describe('agent applications validators', () => {
     expect(parseAnswers({ answers: [{ id: 'q1', answer: ' Yes ' }] })).toEqual({
       answers: [{ id: 'q1', answer: 'Yes' }],
     });
+    // Older clients posted a map; accepting it keeps a cached code screen
+    // working after the payload shape changes.
+    expect(parseAnswers({ answers: { q1: ' Yes ' } })).toEqual({
+      answers: [{ id: 'q1', answer: 'Yes' }],
+    });
     expect(() => parseAnswers({ answers: [] })).toThrow();
+    expect(() => parseAnswers({ answers: { q1: '  ' } })).toThrow();
     expect(parseFieldEdit({ key: 'phone', value: '' })).toEqual({
       key: 'phone',
       value: '',
