@@ -1018,14 +1018,28 @@ class PageTools:
         boxes = frame.locator('[data-talentry-code]')
         try:
             for index in range(min(len(value), count)):
-                await boxes.nth(index).fill(
-                    value[index], timeout=self.timeout_ms
-                )
+                # Real keystrokes, not fill: these boxes track their own state
+                # from key events, so a programmatically set value shows up on
+                # screen but leaves the form incomplete and Submit dead.
+                try:
+                    await boxes.nth(index).press_sequentially(
+                        value[index], timeout=self.timeout_ms
+                    )
+                except PlaywrightError:
+                    # Some pages submit themselves on the last character and
+                    # tear the boxes down mid-loop. Only failing on the first
+                    # box means typing cannot work at all.
+                    if index == 0:
+                        return False
+                    break
         finally:
-            await frame.locator('[data-talentry-code]').evaluate_all(
-                "(boxes) => boxes.forEach("
-                "(box) => box.removeAttribute('data-talentry-code'))"
-            )
+            try:
+                await frame.locator('[data-talentry-code]').evaluate_all(
+                    "(boxes) => boxes.forEach("
+                    "(box) => box.removeAttribute('data-talentry-code'))"
+                )
+            except PlaywrightError:
+                pass
         return True
 
     async def _require_element(

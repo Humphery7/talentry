@@ -1868,6 +1868,7 @@ class Agent:
         self, *, allow_code: bool = True, polls: int = 12
     ) -> str:
         last: FormObservation | None = None
+        challenge_polls = 0
         for _ in range(polls):
             await asyncio.sleep(1.2)
             observation, screenshot = await self._look()
@@ -1877,9 +1878,14 @@ class Agent:
 
             if _verification_challenge(observation):
                 if not allow_code:
-                    # Called again after a code was entered: still asking
-                    # means the code was not accepted.
-                    return "challenge"
+                    # Called again after a code was entered: the site is still
+                    # checking it, so give it a few seconds before calling the
+                    # code wrong. One poll was reading the page before the
+                    # site had answered.
+                    challenge_polls += 1
+                    if challenge_polls >= 5:
+                        return "challenge"
+                    continue
                 if _code_field(observation) is None:
                     return self._hand_off_code(observation, screenshot)
                 return await self.enter_code(screenshot)
@@ -2051,13 +2057,31 @@ class Agent:
         # Inspect again: the submit button is disabled until every box of the
         # code is full, so the state cached before the fill is stale.
         observation = build_observation(await self.tools.inspect_page())
+        boxes = [
+            field.value or ""
+            for field in observation.fields
+            if field.maxlength == 1
+        ]
         button = _code_submit_button(observation)
         if button is not None:
             await self.tools.allow_submit()
             clicked = await self.tools.click_element(button.element_id)
             if clicked.ok:
-                self.log("code", "Entered the security code and clicked submit.")
+                self.log(
+                    "code",
+                    "Entered the security code and clicked submit.",
+                    {"boxes": boxes},
+                )
         # Even without a click the page may have moved on by itself (some code
         # boxes submit on the last character), so let the page decide.
         outcome = await self.read_outcome(allow_code=False)
-        return None if outcome == "challenge" else outcome
+        if outcome == "challenge":
+            # Keep the site's own words: they say why it refused the code.
+            page, _ = await self._look()
+            self.log(
+                "code",
+                "The employer did not accept the code.",
+                {"text": (page.text or "")[-600:]},
+            )
+            return None
+        return outcome

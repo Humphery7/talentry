@@ -352,12 +352,21 @@ SEGMENTED_CODE_HTML = """
       </div>
       <button id="submit" type="submit" disabled>Submit application</button>
       <script>
+        // Greenhouse's boxes keep their own state and only listen for real
+        // key events, so setting .value from script leaves Submit disabled.
         const boxes = Array.from(document.querySelectorAll('.code-box'));
-        boxes.forEach((box, index) => box.addEventListener('input', () => {
-          if (box.value && index < boxes.length - 1) boxes[index + 1].focus();
-          document.getElementById('submit').disabled =
-            !boxes.every((item) => item.value);
-        }));
+        const entered = Array(boxes.length).fill('');
+        const submit = document.getElementById('submit');
+        boxes.forEach((box, index) => {
+          box.addEventListener('keydown', (event) => {
+            if (event.key.length !== 1 || event.ctrlKey || event.metaKey) return;
+            event.preventDefault();
+            entered[index] = event.key;
+            box.value = event.key;
+            submit.disabled = !entered.every((value) => value);
+            if (index < boxes.length - 1) boxes[index + 1].focus();
+          });
+        });
       </script>
     </form>
   </body>
