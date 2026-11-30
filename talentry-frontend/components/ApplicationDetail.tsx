@@ -125,7 +125,7 @@ export default function ApplicationDetail({ id }: { id: string }) {
         <CodePrompt
           item={codeItem}
           busy={busy}
-          onSend={(code) => act('/answers', 'POST', { answers: { [codeItem.id]: code } })}
+          onSend={(code) => act('/answers', 'POST', { answers: [{ id: codeItem.id, answer: code }] })}
         />
       )}
 
