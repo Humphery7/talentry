@@ -329,3 +329,79 @@ async def _open_slow_combobox() -> None:
 
 def test_a_combobox_that_ignores_the_first_click_still_opens() -> None:
     asyncio.run(_open_slow_combobox())
+
+
+SEGMENTED_CODE_HTML = """
+<!doctype html>
+<html>
+  <head><title>Security code</title></head>
+  <body>
+    <form>
+      <p>A verification code was sent to ada@example.com. Enter the 8-character
+        code to confirm you're a human.</p>
+      <label for="code-0">Security code</label>
+      <div id="code-row">
+        <input class="code-box" id="code-0" maxlength="1" autocomplete="one-time-code">
+        <input class="code-box" maxlength="1">
+        <input class="code-box" maxlength="1">
+        <input class="code-box" maxlength="1">
+        <input class="code-box" maxlength="1">
+        <input class="code-box" maxlength="1">
+        <input class="code-box" maxlength="1">
+        <input class="code-box" maxlength="1">
+      </div>
+      <button id="submit" type="submit" disabled>Submit application</button>
+      <script>
+        const boxes = Array.from(document.querySelectorAll('.code-box'));
+        boxes.forEach((box, index) => box.addEventListener('input', () => {
+          if (box.value && index < boxes.length - 1) boxes[index + 1].focus();
+          document.getElementById('submit').disabled =
+            !boxes.every((item) => item.value);
+        }));
+      </script>
+    </form>
+  </body>
+</html>
+"""
+
+
+async def _fill_segmented_code() -> None:
+    session = BrowserSession(headless=True, channel=CHANNEL)
+    try:
+        await session.start()
+    except PlaywrightError as exc:
+        message = str(exc)
+        if (
+            "Executable doesn't exist" in message
+            or "does not support" in message
+            or "missing dependencies" in message
+            or "is not found" in message
+        ):
+            pytest.skip(f"Playwright browser unavailable: {message}")
+        raise
+
+    try:
+        page = session.page
+        await page.set_content(SEGMENTED_CODE_HTML)
+        tools = session.tools
+        inspection = await tools.inspect_page()
+        target = find(inspection, tag="input")
+
+        # The whole code must land in the eight boxes, not just the first one.
+        result = await tools.fill_field(target.id, "7K3M9Q2X")
+        assert result.ok, result.message
+
+        values = await page.eval_on_selector_all(
+            ".code-box", "boxes => boxes.map((box) => box.value)"
+        )
+        assert values == list("7K3M9Q2X")
+        disabled = await page.eval_on_selector(
+            "#submit", "button => button.disabled"
+        )
+        assert disabled is False
+    finally:
+        await session.close()
+
+
+def test_a_code_is_spread_across_segmented_boxes() -> None:
+    asyncio.run(_fill_segmented_code())

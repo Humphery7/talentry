@@ -605,6 +605,9 @@ def test_read_outcome_holds_the_page_and_submits_the_code(
     observations = [
         greenhouse_observation(),
         code_challenge_with_button(),
+        # Inspected again after the code is filled, to pick up the now-enabled
+        # submit button.
+        code_challenge_with_button(),
         FormObservation(
             url="https://job-boards.greenhouse.io/thanks",
             title="Thanks",

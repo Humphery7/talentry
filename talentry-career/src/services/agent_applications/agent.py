@@ -2043,16 +2043,21 @@ class Agent:
         """
         observation, _ = await self._look()
         field = _code_field(observation)
-        button = _code_submit_button(observation)
-        if field is None or button is None:
+        if field is None or _code_submit_button(observation) is None:
             return None
         filled = await self.tools.fill_field(field.element_id, code)
         if not filled.ok:
             return None
-        await self.tools.allow_submit()
-        clicked = await self.tools.click_element(button.element_id)
-        if not clicked.ok:
-            return None
-        self.log("code", "Entered the security code and clicked submit.")
+        # Inspect again: the submit button is disabled until every box of the
+        # code is full, so the state cached before the fill is stale.
+        observation = build_observation(await self.tools.inspect_page())
+        button = _code_submit_button(observation)
+        if button is not None:
+            await self.tools.allow_submit()
+            clicked = await self.tools.click_element(button.element_id)
+            if clicked.ok:
+                self.log("code", "Entered the security code and clicked submit.")
+        # Even without a click the page may have moved on by itself (some code
+        # boxes submit on the last character), so let the page decide.
         outcome = await self.read_outcome(allow_code=False)
         return None if outcome == "challenge" else outcome

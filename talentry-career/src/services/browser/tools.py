@@ -612,6 +612,11 @@ class PageTools:
                         "Click it, then inspect the options."
                     )
                 raise ToolError(f"'{label}' is not editable.")
+            if tag == "input" and len(value) > 1:
+                if await self._fill_segmented_code(element_id, value):
+                    return await self._success(
+                        f"Filled '{label}'.", element_id
+                    )
             await locator.fill(value, timeout=self.timeout_ms)
             return await self._success(f"Filled '{label}'.", element_id)
         except (ToolError, PlaywrightError) as exc:
@@ -964,6 +969,64 @@ class PageTools:
             f'[data-talentry-id="{element_id}"]'
         ).first
         return locator, self._elements.get(element_id)
+
+    async def _fill_segmented_code(self, element_id: str, value: str) -> bool:
+        """Spread a code across the one-character boxes some sites use.
+
+        Greenhouse renders the emailed security code as eight separate
+        <input maxlength="1"> boxes. Filling only the first box keeps one
+        character and leaves the submit button disabled, so the code looks
+        rejected. This types one character into each box of the group.
+        """
+        frame = self.page.frames[self._element_frames[element_id]]
+        selector = f'[data-talentry-id="{element_id}"]'
+        count = await frame.locator(selector).evaluate(
+            """(el) => {
+                if (el.maxLength !== 1) return 0;
+                let scope = el.closest('form');
+                if (!scope) {
+                    scope = el.parentElement;
+                    while (
+                        scope &&
+                        scope !== document.body &&
+                        scope.querySelectorAll('input[maxlength="1"]').length < 2
+                    ) {
+                        scope = scope.parentElement;
+                    }
+                }
+                if (!scope) return 0;
+                scope.querySelectorAll('[data-talentry-code]').forEach(
+                    (box) => box.removeAttribute('data-talentry-code')
+                );
+                const boxes = Array.from(scope.querySelectorAll('input')).filter(
+                    (box) =>
+                        box.maxLength === 1 &&
+                        !box.disabled &&
+                        box.type !== 'hidden' &&
+                        box.offsetParent !== null
+                );
+                const start = boxes.indexOf(el);
+                if (start < 0 || boxes.length < 2) return 0;
+                boxes.slice(start).forEach((box, index) =>
+                    box.setAttribute('data-talentry-code', String(index))
+                );
+                return boxes.length - start;
+            }"""
+        )
+        if not count:
+            return False
+        boxes = frame.locator('[data-talentry-code]')
+        try:
+            for index in range(min(len(value), count)):
+                await boxes.nth(index).fill(
+                    value[index], timeout=self.timeout_ms
+                )
+        finally:
+            await frame.locator('[data-talentry-code]').evaluate_all(
+                "(boxes) => boxes.forEach("
+                "(box) => box.removeAttribute('data-talentry-code'))"
+            )
+        return True
 
     async def _require_element(
         self,
