@@ -43,6 +43,8 @@ class FormButton(BaseModel):
     text: str
     kind: Literal["button", "link"]
     is_submit: bool = False
+    section: str | None = None
+    disabled: bool = False
 
 
 class FormObservation(BaseModel):

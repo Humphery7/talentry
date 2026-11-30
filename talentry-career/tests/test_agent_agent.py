@@ -52,6 +52,32 @@ class FakeTools:
         self.calls.append(("upload", element_id, str(path)))
         return ActionResult(ok=True, message="")
 
+    async def allow_submit(self) -> None:
+        self.calls.append(("allow", "", ""))
+
+    async def watch_submissions(self) -> None:
+        self.calls.append(("watch", "", ""))
+
+    async def code_fill_state(self) -> dict[str, object] | None:
+        return None
+
+    async def blocked_submits(self) -> int:
+        return 0
+
+    async def last_submissions(
+        self, limit: int = 3
+    ) -> list[dict[str, object]]:
+        return [
+            {
+                "url": "https://boards.greenhouse.io/acme/jobs/1",
+                "status": 422,
+                "security_code": "12345678",
+                "application": True,
+                "code": "invalid-security-code",
+                "message": "Incorrect security code",
+            }
+        ][:limit]
+
 
 def field(
     element_id: str,
@@ -669,6 +695,46 @@ def test_read_outcome_holds_the_page_and_submits_the_code(
     assert ("click", "code-submit", "") in value.tools.calls
     assert finished["status"] == "submitted"
     assert finished["attention"] == []
+
+
+def test_a_refused_code_reports_the_employers_answer(monkeypatch) -> None:
+    from services.agent_applications import agent as module
+
+    value = agent()
+    events: list[tuple[str, str, dict[str, object]]] = []
+
+    class Tools(FakeTools):
+        async def inspect_page(self) -> object:
+            return object()  # build_observation is patched below
+
+    async def no_sleep(_seconds: float) -> None:
+        return None
+
+    monkeypatch.setattr(module.asyncio, "sleep", no_sleep)
+    monkeypatch.setattr(
+        module,
+        "build_observation",
+        lambda _inspection: code_challenge_with_button(),
+    )
+    monkeypatch.setattr(
+        module.store,
+        "event",
+        lambda conn, app, kind, message, data=None: events.append(
+            (kind, message, data or {})
+        ),
+    )
+    value.tools = Tools()
+    value.session = Shot()
+
+    assert asyncio.run(value._submit_code("12345678")) is None
+    kind, message, data = events[-1]
+    assert kind == "code"
+    assert message == "The employer did not accept the code."
+    # The employer's own answer is kept, so a refusal is never guessed at.
+    submissions = data["submissions"]
+    assert submissions[0]["status"] == 422
+    assert submissions[0]["code"] == "invalid-security-code"
+    assert data["submit_disabled"] is None
 
 
 def test_read_outcome_hands_off_when_there_is_no_code_box(monkeypatch) -> None:

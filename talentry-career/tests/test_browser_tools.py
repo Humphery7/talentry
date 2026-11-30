@@ -352,18 +352,62 @@ SEGMENTED_CODE_HTML = """
       </div>
       <button id="submit" type="submit" disabled>Submit application</button>
       <script>
-        // Greenhouse's boxes keep their own state and only listen for real
-        // key events, so setting .value from script leaves Submit disabled.
+        // Like Greenhouse's boxes: the box shows its own value, the widget's
+        // own copy of the code is joined from the boxes on input or paste,
+        // and Submit stays disabled until that copy holds every character.
         const boxes = Array.from(document.querySelectorAll('.code-box'));
-        const entered = Array(boxes.length).fill('');
         const submit = document.getElementById('submit');
+        window.__entered = '';
+        const remember = () => {
+          window.__entered = boxes.map((box) => box.value).join('');
+          submit.disabled = window.__entered.length !== boxes.length;
+        };
         boxes.forEach((box, index) => {
-          box.addEventListener('keydown', (event) => {
-            if (event.key.length !== 1 || event.ctrlKey || event.metaKey) return;
+          box.addEventListener('input', () => {
+            box.value = box.value.slice(-1);
+            remember();
+            if (index < boxes.length - 1) boxes[index + 1].focus();
+          });
+          box.addEventListener('paste', (event) => {
             event.preventDefault();
-            entered[index] = event.key;
-            box.value = event.key;
-            submit.disabled = !entered.every((value) => value);
+            const text = (event.clipboardData || window.clipboardData)
+              .getData('text');
+            boxes.slice(index).forEach((item, offset) => {
+              item.value = text[offset] || '';
+            });
+            remember();
+          });
+        });
+        document.querySelector('form').addEventListener('submit', (event) => {
+          event.preventDefault();
+          window.__posted = window.__entered;
+        });
+      </script>
+    </form>
+  </body>
+</html>
+"""
+
+# A code group that only understands keystrokes: no paste handler at all.
+SEGMENTED_CODE_TYPING_ONLY_HTML = """
+<!doctype html>
+<html>
+  <head><title>Security code</title></head>
+  <body>
+    <form>
+      <label for="code-0">Security code</label>
+      <div id="code-row">
+        <input class="code-box" id="code-0" maxlength="1">
+        <input class="code-box" maxlength="1">
+        <input class="code-box" maxlength="1">
+        <input class="code-box" maxlength="1">
+      </div>
+      <button id="submit" type="submit">Submit application</button>
+      <script>
+        const boxes = Array.from(document.querySelectorAll('.code-box'));
+        boxes.forEach((box, index) => {
+          box.addEventListener('input', () => {
+            box.value = box.value.slice(-1);
             if (index < boxes.length - 1) boxes[index + 1].focus();
           });
         });
@@ -404,6 +448,10 @@ async def _fill_segmented_code() -> None:
             ".code-box", "boxes => boxes.map((box) => box.value)"
         )
         assert values == list("7K3M9Q2X")
+        # The box values are not enough: the widget's own copy is what the
+        # form submits, so it must hold the whole code too.
+        entered = await page.evaluate("window.__entered")
+        assert entered == "7K3M9Q2X"
         disabled = await page.eval_on_selector(
             "#submit", "button => button.disabled"
         )
@@ -414,3 +462,40 @@ async def _fill_segmented_code() -> None:
 
 def test_a_code_is_spread_across_segmented_boxes() -> None:
     asyncio.run(_fill_segmented_code())
+
+
+async def _fill_segmented_code_without_paste() -> None:
+    session = BrowserSession(headless=True, channel=CHANNEL)
+    try:
+        await session.start()
+    except PlaywrightError as exc:
+        message = str(exc)
+        if (
+            "Executable doesn't exist" in message
+            or "does not support" in message
+            or "missing dependencies" in message
+            or "is not found" in message
+        ):
+            pytest.skip(f"Playwright browser unavailable: {message}")
+        raise
+
+    try:
+        page = session.page
+        await page.set_content(SEGMENTED_CODE_TYPING_ONLY_HTML)
+        tools = session.tools
+        inspection = await tools.inspect_page()
+        target = find(inspection, tag="input")
+
+        # Without a paste handler the code still has to be typed in.
+        result = await tools.fill_field(target.id, "7K3M")
+        assert result.ok, result.message
+        values = await page.eval_on_selector_all(
+            ".code-box", "boxes => boxes.map((box) => box.value)"
+        )
+        assert values == list("7K3M")
+    finally:
+        await session.close()
+
+
+def test_a_code_box_group_without_paste_still_gets_typed() -> None:
+    asyncio.run(_fill_segmented_code_without_paste())

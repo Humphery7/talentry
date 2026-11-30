@@ -202,6 +202,8 @@ def _button(element: ElementInfo) -> FormButton | None:
         text=text,
         kind=kind,
         is_submit=is_submit,
+        section=element.section,
+        disabled=bool(element.disabled),
     )
 
 

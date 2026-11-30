@@ -120,18 +120,48 @@ _RESEND_RE = re.compile(
 )
 
 
-def _code_submit_button(observation: FormObservation) -> FormButton | None:
-    """The button that submits the code (usually “Submit application”)."""
-    buttons = [
+def _code_buttons(observation: FormObservation) -> list[FormButton]:
+    return [
         button
         for button in observation.buttons
         if button.kind == "button"
         and not _RESEND_RE.search(button.text or "")
     ]
+
+
+def _code_submit_button(observation: FormObservation) -> FormButton | None:
+    """The button that submits the code (usually “Submit application”)."""
+    buttons = _code_buttons(observation)
     for button in buttons:
         if button.is_submit or SUBMIT_RE.search(button.text or ""):
             return button
     return buttons[0] if len(buttons) == 1 else None
+
+
+def _code_submit_buttons(
+    observation: FormObservation, field: FormField
+) -> list[FormButton]:
+    """Every button that could send the code, the best one first.
+
+    Submitting the code means sending the application again with the code in
+    it. When the page keeps other buttons around, the enabled ones beside the
+    code boxes come first, so a refusal can be retried with the other button
+    before the code itself is called wrong.
+    """
+    best = _code_submit_button(observation)
+    section = (field.section or "").strip().casefold()
+    scoped = [
+        button
+        for button in _code_buttons(observation)
+        if section
+        and (button.section or "").strip().casefold() == section
+        and (button.is_submit or SUBMIT_RE.search(button.text or ""))
+    ]
+    ordered = list(scoped)
+    if best is not None and best not in ordered:
+        ordered.append(best)
+    enabled = [button for button in ordered if not button.disabled]
+    return enabled + [button for button in ordered if button.disabled]
 
 
 def _same_number(expected: str, actual: str) -> bool:
@@ -2051,37 +2081,67 @@ class Agent:
         field = _code_field(observation)
         if field is None or _code_submit_button(observation) is None:
             return None
+        candidates = _code_submit_buttons(observation, field)
+        # Let the page submit itself while the code goes in. These boxes are the
+        # last step before the application leaves, and the send can come from
+        # the last character; the submit guard would otherwise swallow it and
+        # leave the code looking wrong.
+        await self.tools.allow_submit()
+        await self.tools.watch_submissions()
         filled = await self.tools.fill_field(field.element_id, code)
         if not filled.ok:
             return None
-        # Inspect again: the submit button is disabled until every box of the
-        # code is full, so the state cached before the fill is stale.
+        # Give a page that sends on the last character a moment to move on, so
+        # the same code is not posted twice.
+        await asyncio.sleep(0.8)
+        state = await self.tools.code_fill_state()
+        # Inspect again: the submit button is disabled until the page has taken
+        # the whole code, so the state cached before the fill is stale.
         observation = build_observation(await self.tools.inspect_page())
-        boxes = [
-            field.value or ""
-            for field in observation.fields
-            if field.maxlength == 1
+        boxes = [str(box) for box in (state or {}).get("boxes") or []] or [
+            item.value or ""
+            for item in observation.fields
+            if item.maxlength == 1
         ]
-        button = _code_submit_button(observation)
-        if button is not None:
-            await self.tools.allow_submit()
-            clicked = await self.tools.click_element(button.element_id)
-            if clicked.ok:
+        if _code_field(observation) is None and not _verification_challenge(
+            observation
+        ):
+            # Typing was all it took; the page has already answered.
+            return await self.read_outcome(allow_code=False)
+        clicked: list[str] = []
+        for button in candidates[:2]:
+            if button.disabled:
+                continue
+            result = await self.tools.click_element(button.element_id)
+            if not result.ok:
+                continue
+            clicked.append(button.text)
+            outcome = await self.read_outcome(allow_code=False)
+            if outcome != "challenge":
                 self.log(
                     "code",
                     "Entered the security code and clicked submit.",
-                    {"boxes": boxes},
+                    {"boxes": boxes, "buttons": clicked},
                 )
-        # Even without a click the page may have moved on by itself (some code
-        # boxes submit on the last character), so let the page decide.
-        outcome = await self.read_outcome(allow_code=False)
-        if outcome == "challenge":
-            # Keep the site's own words: they say why it refused the code.
-            page, _ = await self._look()
-            self.log(
-                "code",
-                "The employer did not accept the code.",
-                {"text": (page.text or "")[-600:]},
-            )
-            return None
-        return outcome
+                return outcome
+            # Only try the other button while the code boxes are still there;
+            # otherwise the site has already answered.
+            again = build_observation(await self.tools.inspect_page())
+            if _code_field(again) is None:
+                break
+        # Keep the site's own words: they say why it refused the code.
+        page, _ = await self._look()
+        self.log(
+            "code",
+            "The employer did not accept the code.",
+            {
+                "boxes": boxes,
+                "buttons": clicked,
+                "submit_disabled": (state or {}).get("submit_disabled"),
+                "errors": page.errors[:4],
+                "url": page.url,
+                "blocked": await self.tools.blocked_submits(),
+                "submissions": await self.tools.last_submissions(),
+            },
+        )
+        return None

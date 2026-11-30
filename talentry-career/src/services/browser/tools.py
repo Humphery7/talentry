@@ -437,6 +437,17 @@ def _element_from_dict(data: dict[str, Any], frame_index: int) -> ElementInfo:
     )
 
 
+def _code_is_complete(state: dict[str, Any] | None, value: str) -> bool:
+    """True when the code box group holds the whole code and can submit it."""
+    if not state:
+        return False
+    boxes = state.get("boxes") or []
+    if "".join(str(box) for box in boxes) != value:
+        return False
+    # A group that keeps its submit button disabled has not taken the code.
+    return state.get("submit_disabled") is not True
+
+
 class PageTools:
     """Actions an agent can take on one Playwright page."""
 
@@ -976,7 +987,9 @@ class PageTools:
         Greenhouse renders the emailed security code as eight separate
         <input maxlength="1"> boxes. Filling only the first box keeps one
         character and leaves the submit button disabled, so the code looks
-        rejected. This types one character into each box of the group.
+        rejected. These boxes keep their own copy of the code, filled from
+        what the person pasted, so paste the whole code first and only fall
+        back to typing one character per box.
         """
         frame = self.page.frames[self._element_frames[element_id]]
         selector = f'[data-talentry-id="{element_id}"]'
@@ -1017,6 +1030,9 @@ class PageTools:
             return False
         boxes = frame.locator('[data-talentry-code]')
         try:
+            await self._paste_code(boxes.first, value)
+            if _code_is_complete(await self.code_fill_state(), value):
+                return True
             for index in range(min(len(value), count)):
                 # Real keystrokes, not fill: these boxes track their own state
                 # from key events, so a programmatically set value shows up on
@@ -1041,6 +1057,177 @@ class PageTools:
             except PlaywrightError:
                 pass
         return True
+
+    async def _paste_code(self, box: Locator, value: str) -> bool:
+        """Put the whole code in as pasted text, the way a person does.
+
+        The code boxes are built for this: their paste handler spreads the
+        characters across the boxes and stores the code the form submits.
+        """
+        try:
+            return bool(
+                await box.evaluate(
+                    """(el, code) => {
+                        try {
+                            el.focus();
+                            const data = new DataTransfer();
+                            data.setData('text/plain', code);
+                            el.dispatchEvent(new ClipboardEvent('paste', {
+                                clipboardData: data,
+                                bubbles: true,
+                                cancelable: true,
+                            }));
+                            return true;
+                        } catch (_) {
+                            return false;
+                        }
+                    }""",
+                    value,
+                )
+            )
+        except PlaywrightError:
+            return False
+
+    async def code_fill_state(self) -> dict[str, Any] | None:
+        """The code boxes' values and whether their submit button is still off.
+
+        A code box group can show every character and still count zero, so the
+        button it disables is the only honest check that the site took the
+        code before it is submitted.
+        """
+        script = """
+        () => {
+          const boxes = Array.from(
+            document.querySelectorAll('input[maxlength="1"]')
+          );
+          if (!boxes.length) return null;
+          let scope = boxes[0].closest('form') || boxes[0].parentElement;
+          let button = null;
+          for (let step = 0; scope && step < 6; step += 1) {
+            button = scope.querySelector(
+              'button[type="submit"], input[type="submit"]'
+            );
+            if (button) break;
+            scope = scope.parentElement;
+          }
+          if (!button) {
+            button = Array.from(document.querySelectorAll('button')).find(
+              (item) => /submit|verify|confirm|continue/i.test(
+                item.textContent || ''
+              )
+            ) || null;
+          }
+          return {
+            boxes: boxes.map((box) => box.value),
+            submit_disabled: button ? Boolean(button.disabled) : null,
+          };
+        }
+        """
+        for frame in self.page.frames:
+            try:
+                state = await frame.evaluate(script)
+            except PlaywrightError:
+                continue
+            if isinstance(state, dict):
+                return state
+        return None
+
+    async def watch_submissions(self) -> None:
+        """Record what the site's own submit requests return.
+
+        The employer's reply is the only honest explanation for a refused
+        code: it says whether the code was wrong, expired, or whether the
+        form was never sent at all. Without it a refused code and a dead
+        button look the same.
+        """
+        script = """
+        (() => {
+          if (window.__talentrySubmitLog) return;
+          window.__talentrySubmitLog = [];
+          const remember = (entry) => {
+            window.__talentrySubmitLog.push(entry);
+            if (window.__talentrySubmitLog.length > 5) {
+              window.__talentrySubmitLog.shift();
+            }
+          };
+          const original = window.fetch;
+          if (!original) return;
+          window.fetch = function (...args) {
+            let url = '';
+            let body = null;
+            try {
+              const first = args[0];
+              url = String((first && first.url) || first || '');
+              const options = args[1] || {};
+              body = options.body;
+            } catch (_) {
+              body = null;
+            }
+            let securityCode = null;
+            let hasApplication = null;
+            try {
+              if (typeof body === 'string') {
+                const payload = JSON.parse(body);
+                securityCode = payload.security_code ?? null;
+                hasApplication = Boolean(payload.job_application);
+              }
+            } catch (_) {
+              securityCode = null;
+            }
+            const pending = original.apply(this, args);
+            pending.then(async (response) => {
+              let code = null;
+              let message = null;
+              try {
+                const payload = JSON.parse(await response.clone().text());
+                code = payload.code ?? null;
+                message = payload.message ?? null;
+              } catch (_) {
+                code = null;
+              }
+              remember({
+                url,
+                status: response.status,
+                security_code: securityCode,
+                application: hasApplication,
+                code,
+                message,
+              });
+            }).catch((error) => {
+              remember({
+                url,
+                status: 0,
+                security_code: securityCode,
+                application: hasApplication,
+                code: 'network-error',
+                message: String((error && error.message) || error || ''),
+              });
+            });
+            return pending;
+          };
+        })();
+        """
+        for frame in self.page.frames:
+            try:
+                await frame.evaluate(script)
+            except PlaywrightError:
+                pass
+
+    async def last_submissions(self, limit: int = 3) -> list[dict[str, Any]]:
+        """The most recent submit requests seen by watch_submissions."""
+        seen: list[dict[str, Any]] = []
+        for frame in self.page.frames:
+            try:
+                entries = await frame.evaluate(
+                    "(limit) => (window.__talentrySubmitLog || [])"
+                    ".slice(-limit)",
+                    limit,
+                )
+            except PlaywrightError:
+                continue
+            if isinstance(entries, list):
+                seen.extend(entry for entry in entries if isinstance(entry, dict))
+        return seen[-limit:]
 
     async def _require_element(
         self,
