@@ -49,10 +49,29 @@ export async function list(userId: string) {
          AND ${STILL_RELEVANT}`,
       [userId],
     );
-    return { unread: unread.rows[0]?.n ?? 0, items: rows };
+    // The badge is the work waiting on the user, not "unread": opening the
+    // menu must not make an unanswered question look done. An application with
+    // three unanswered questions counts as three, while an approval or code
+    // request with no question list still counts as one.
+    const pending = await pool.query<{ n: number }>(
+      `SELECT COALESCE(
+                SUM(GREATEST(jsonb_array_length(a.attention), 1)),
+                0
+              )::int AS n
+       FROM agent_applications a
+       WHERE a.user_id = $1
+         AND a.status IN
+           ('needs_input', 'pending_approval', 'awaiting_code', 'unconfirmed')`,
+      [userId],
+    );
+    return {
+      unread: unread.rows[0]?.n ?? 0,
+      pending: pending.rows[0]?.n ?? 0,
+      items: rows,
+    };
   } catch (err) {
     // The career service owns this table; it may not exist before its first run.
-    if (isMissingTable(err)) return { unread: 0, items: [] };
+    if (isMissingTable(err)) return { unread: 0, pending: 0, items: [] };
     throw err;
   }
 }

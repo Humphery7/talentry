@@ -15,12 +15,12 @@ interface Notification {
 }
 
 export default function Notifications() {
-  const [data, setData] = useState<{ unread: number; items: Notification[] }>({ unread: 0, items: [] })
+  const [data, setData] = useState<{ unread: number; pending: number; items: Notification[] }>({ unread: 0, pending: 0, items: [] })
   const [open, setOpen] = useState(false)
   const box = useRef<HTMLDivElement>(null)
 
   const load = useCallback(async () => {
-    if (!loadSession()) { setData({ unread: 0, items: [] }); return }
+    if (!loadSession()) { setData({ unread: 0, pending: 0, items: [] }); return }
     try { setData(await notificationCall('')) } catch { /* keep the last list */ }
   }, [])
 
@@ -50,11 +50,11 @@ export default function Notifications() {
 
   return (
     <div className="account" ref={box}>
-      <button className="ib" aria-label={`Notifications${data.unread ? `, ${data.unread} unread` : ''}`} aria-haspopup="menu" aria-expanded={open} onClick={() => void toggle()}>
+      <button className="ib" aria-label={`Notifications${data.pending ? `, ${data.pending} need your attention` : ''}`} aria-haspopup="menu" aria-expanded={open} onClick={() => void toggle()}>
         <Icon n="mail" />
-        {data.unread > 0 && (
+        {data.pending > 0 && (
           <span className="dot count" aria-hidden="true">
-            {data.unread > 9 ? '9+' : data.unread}
+            {data.pending > 9 ? '9+' : data.pending}
           </span>
         )}
       </button>
