@@ -12,7 +12,7 @@ class FakeCursor:
     def __init__(self, conn, row_factory=None):
         self.conn = conn
         self.row_factory = row_factory
-        self.rows: list[dict[str, int]] = []
+        self.rows: list[dict[str, object]] = []
 
     def __enter__(self):
         return self
@@ -32,13 +32,31 @@ class FakeCursor:
                 for job_id in self.conn.open_job_ids
                 if job_id in wanted
             ]
-        elif "UNION" in sql:
+        elif "FROM agent_applications" in sql and sql.lstrip().startswith("SELECT"):
+            wanted = set(params[1])
+            self.rows = [
+                {
+                    "id": self.conn.ids[job_id],
+                    "job_id": job_id,
+                    "status": status,
+                }
+                for job_id, status in self.conn.existing.items()
+                if job_id in wanted
+            ]
+        elif "FROM applications" in sql:
             wanted = set(params[1])
             self.rows = [
                 {"job_id": job_id}
-                for job_id in self.conn.applied_job_ids
+                for job_id in self.conn.manual_job_ids
                 if job_id in wanted
             ]
+        elif sql.lstrip().startswith("UPDATE agent_applications"):
+            wanted = set(params[1])
+            self.conn.revived.extend(
+                job_id
+                for job_id, status in self.conn.existing.items()
+                if self.conn.ids[job_id] in wanted and status == "cancelled"
+            )
 
     def fetchall(self):
         return self.rows
@@ -48,10 +66,18 @@ class FakeCursor:
 
 
 class FakeConn:
-    def __init__(self, open_job_ids, applied_job_ids=()):
+    def __init__(self, open_job_ids, applied_job_ids=(), cancelled_job_ids=()):
         self.open_job_ids = set(open_job_ids)
-        self.applied_job_ids = set(applied_job_ids)
+        self.manual_job_ids: set[int] = set()
+        self.existing = {
+            **{job_id: "submitted" for job_id in applied_job_ids},
+            **{job_id: "cancelled" for job_id in cancelled_job_ids},
+        }
+        self.ids = {
+            job_id: f"application-{job_id}" for job_id in self.existing
+        }
         self.inserted: list[tuple] = []
+        self.revived: list[int] = []
 
     def cursor(self, row_factory=None):
         return FakeCursor(self, row_factory)
@@ -99,6 +125,31 @@ def test_enqueue_skips_jobs_that_already_have_an_application() -> None:
     assert [job["jobId"] for job in jobs] == [7]
     assert skipped == [9]
     assert [row[2] for row in conn.inserted] == [7]
+
+
+def test_enqueue_restarts_an_application_cancelled_before_submitting() -> None:
+    conn = FakeConn({7, 9}, cancelled_job_ids={9})
+
+    batch_id, jobs, skipped = enqueue(conn, user_id=uuid4(), job_ids=[7, 9])
+
+    # Cancelling before submitting is not an application, so the job runs again
+    # on its existing record instead of inserting a duplicate or being skipped.
+    assert [job["jobId"] for job in jobs] == [7, 9]
+    assert skipped == []
+    assert conn.revived == [9]
+    assert [row[2] for row in conn.inserted] == [7]
+    assert {row[0] for row in conn.inserted} == {batch_id}
+
+
+def test_enqueue_skips_a_submitted_application_but_restarts_a_cancelled_one() -> None:
+    conn = FakeConn({7, 9}, applied_job_ids={7}, cancelled_job_ids={9})
+
+    _, jobs, skipped = enqueue(conn, user_id=uuid4(), job_ids=[7, 9])
+
+    assert [job["jobId"] for job in jobs] == [9]
+    assert skipped == [7]
+    assert conn.revived == [9]
+    assert conn.inserted == []
 
 
 def test_start_request_requires_valid_job_ids() -> None:
