@@ -1,4 +1,5 @@
 import asyncio
+import json
 from uuid import uuid4
 
 from schemas.agent import (
@@ -12,7 +13,12 @@ from schemas.agent import (
 )
 from schemas.agent_applications import AttentionItem
 from schemas.browser import ActionResult
-from services.agent_applications.agent import Agent, FormChanged
+from services.agent_applications.agent import (
+    Agent,
+    FormChanged,
+    _is_open_answer,
+)
+from services.agent_applications import agent as agent_module
 from services.agent_applications import facts
 
 
@@ -1166,3 +1172,101 @@ def test_an_invalid_select_answer_is_reasked_with_the_real_choices() -> None:
     assert item.answer is None
     assert item.options == ["I Acknowledge", "I Do Not Acknowledge"]
     assert item.id in value._reopened
+
+
+def test_essay_fields_are_recognised_and_factual_ones_are_not() -> None:
+    assert _is_open_answer(
+        field("why", "Why do you want to join us?", kind="textarea", required=True)
+    )
+    assert _is_open_answer(
+        field(
+            "exp",
+            "What are your relevant experiences for this role?",
+            required=True,
+        )
+    )
+    assert _is_open_answer(
+        field("proj", "What is your best project?", required=True)
+    )
+    assert not _is_open_answer(
+        field("loc", "Current location", required=True)
+    )
+    assert not _is_open_answer(
+        field("sal", "Salary expectations", required=True)
+    )
+    assert not _is_open_answer(
+        field("name", "Full name", required=True)
+    )
+
+
+def test_essay_questions_are_written_instead_of_asked(monkeypatch) -> None:
+    value = agent()
+    value._api_key = "test-key"
+    value.cv_text = "Ada built a payments API in Python at Acme."
+    why = field(
+        "why", "Why do you want to join us?", kind="textarea", required=True
+    )
+    spike = field(
+        "spike",
+        "What is your spike (idiosyncratic strength)?",
+        kind="textarea",
+        required=True,
+    )
+    salary = field("salary", "Salary expectations", required=True)
+    value.attention = [
+        AttentionItem(
+            id="why-q",
+            kind="question",
+            field_key=why.key,
+            label=why.label,
+            question=f"What should I put for “{why.label}”?",
+        ),
+        AttentionItem(
+            id="spike-q",
+            kind="question",
+            field_key=spike.key,
+            label=spike.label,
+            question=f"What should I put for “{spike.label}”?",
+        ),
+    ]
+    observation = FormObservation(
+        url="https://example.com",
+        title="Form",
+        text="",
+        fields=[why, spike, salary],
+    )
+    seen: dict[str, list[str]] = {}
+
+    def fake_generate_json(**kwargs: object) -> dict[str, object]:
+        payload = json.loads(str(kwargs["input"]))
+        seen["questions"] = [
+            question["element_id"] for question in payload["questions"]
+        ]
+        return {
+            "answers": [
+                {
+                    "element_id": "why",
+                    "text": "I have built payment APIs in Python and want to "
+                    "do that at a larger scale.",
+                },
+                {
+                    "element_id": "spike",
+                    "text": "My spike is turning vague product ideas into "
+                    "small, reliable services.",
+                },
+            ]
+        }
+
+    monkeypatch.setattr(agent_module, "generate_json", fake_generate_json)
+    monkeypatch.setattr(agent_module.store, "event", lambda *a, **k: None)
+
+    filled = asyncio.run(value.draft_open_answers(observation))
+
+    assert filled == 2
+    # Salary is sensitive, so it is still the candidate's to answer.
+    assert seen["questions"] == ["why", "spike"]
+    assert ("fill", "why", value.fields[why.key].value) in value.tools.calls
+    assert value.fields[why.key].status == "draft"
+    assert value.fields[spike.key].status == "draft"
+    # The stale questions are gone because the agent answered them.
+    assert value.attention == []
