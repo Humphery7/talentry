@@ -119,6 +119,12 @@ _RESEND_RE = re.compile(
     r"resend|send (a )?new|get (a )?new|e-?mail (me )?(a )?new", re.IGNORECASE
 )
 
+# Words that send the code. "Apply" is deliberately absent: on a Greenhouse
+# page it is the button that opens the form, not the one that submits the code.
+_CODE_SUBMIT_RE = re.compile(
+    r"\b(submit|verify|confirm|continue|finish|send)\b", re.IGNORECASE
+)
+
 
 def _code_buttons(observation: FormObservation) -> list[FormButton]:
     return [
@@ -133,33 +139,41 @@ def _code_submit_button(observation: FormObservation) -> FormButton | None:
     """The button that submits the code (usually “Submit application”)."""
     buttons = _code_buttons(observation)
     for button in buttons:
-        if button.is_submit or SUBMIT_RE.search(button.text or ""):
+        if button.is_submit:
+            return button
+    for button in buttons:
+        if _CODE_SUBMIT_RE.search(button.text or ""):
             return button
     return buttons[0] if len(buttons) == 1 else None
 
 
-def _code_submit_buttons(
-    observation: FormObservation, field: FormField
-) -> list[FormButton]:
+def _code_submit_buttons(observation: FormObservation) -> list[FormButton]:
     """Every button that could send the code, the best one first.
 
     Submitting the code means sending the application again with the code in
-    it. When the page keeps other buttons around, the enabled ones beside the
-    code boxes come first, so a refusal can be retried with the other button
-    before the code itself is called wrong.
+    it. A real submit button comes first, then a button that plainly says it
+    sends, and "Apply" last: on Greenhouse that button only opens or scrolls to
+    the form, and clicking it throws away the filled code boxes.
     """
-    best = _code_submit_button(observation)
-    section = (field.section or "").strip().casefold()
-    scoped = [
+    buttons = _code_buttons(observation)
+    submit = [button for button in buttons if button.is_submit]
+    send = [
         button
-        for button in _code_buttons(observation)
-        if section
-        and (button.section or "").strip().casefold() == section
-        and (button.is_submit or SUBMIT_RE.search(button.text or ""))
+        for button in buttons
+        if not button.is_submit
+        and _CODE_SUBMIT_RE.search(button.text or "")
     ]
-    ordered = list(scoped)
-    if best is not None and best not in ordered:
-        ordered.append(best)
+    apply_only = [
+        button
+        for button in buttons
+        if not button.is_submit
+        and not _CODE_SUBMIT_RE.search(button.text or "")
+        and SUBMIT_RE.search(button.text or "")
+    ]
+    ordered = submit + send + apply_only
+    if not ordered:
+        best = _code_submit_button(observation)
+        return [best] if best is not None else []
     enabled = [button for button in ordered if not button.disabled]
     return enabled + [button for button in ordered if button.disabled]
 
@@ -2081,7 +2095,7 @@ class Agent:
         field = _code_field(observation)
         if field is None or _code_submit_button(observation) is None:
             return None
-        candidates = _code_submit_buttons(observation, field)
+        candidates = _code_submit_buttons(observation)
         # Let the page submit itself while the code goes in. These boxes are the
         # last step before the application leaves, and the send can come from
         # the last character; the submit guard would otherwise swallow it and

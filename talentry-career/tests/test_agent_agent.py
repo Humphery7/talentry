@@ -620,6 +620,45 @@ def test_code_submit_button_ignores_resend() -> None:
     assert _code_submit_button(only_resend) is None
 
 
+def test_code_submit_button_prefers_submit_over_apply() -> None:
+    from services.agent_applications.agent import (
+        _code_submit_button,
+        _code_submit_buttons,
+    )
+
+    # Greenhouse keeps an "Apply" button at the top of the job page. It is not
+    # the button that sends the code, and clicking it loses the filled boxes.
+    observation = code_challenge_with_button().model_copy(
+        update={
+            "buttons": [
+                FormButton(
+                    element_id="open-form",
+                    text="Apply",
+                    kind="button",
+                ),
+                FormButton(
+                    element_id="resend",
+                    text="Resend code",
+                    kind="button",
+                ),
+                FormButton(
+                    element_id="code-submit",
+                    text="Submit application",
+                    kind="button",
+                    is_submit=True,
+                ),
+            ]
+        }
+    )
+    picked = _code_submit_button(observation)
+    assert picked is not None and picked.element_id == "code-submit"
+    ordered = _code_submit_buttons(observation)
+    assert [button.element_id for button in ordered] == [
+        "code-submit",
+        "open-form",
+    ]
+
+
 def test_read_outcome_holds_the_page_and_submits_the_code(
     monkeypatch,
 ) -> None:
