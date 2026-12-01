@@ -653,10 +653,7 @@ def test_code_submit_button_prefers_submit_over_apply() -> None:
     picked = _code_submit_button(observation)
     assert picked is not None and picked.element_id == "code-submit"
     ordered = _code_submit_buttons(observation)
-    assert [button.element_id for button in ordered] == [
-        "code-submit",
-        "open-form",
-    ]
+    assert [button.element_id for button in ordered] == ["code-submit"]
 
 
 def test_read_outcome_holds_the_page_and_submits_the_code(

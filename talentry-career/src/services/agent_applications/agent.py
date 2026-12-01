@@ -170,7 +170,9 @@ def _code_submit_buttons(observation: FormObservation) -> list[FormButton]:
         and not _CODE_SUBMIT_RE.search(button.text or "")
         and SUBMIT_RE.search(button.text or "")
     ]
-    ordered = submit + send + apply_only
+    # "Apply" is only used when the page offers nothing that plainly sends the
+    # code: clicking it beside a real submit button just loses the boxes.
+    ordered = submit + send or apply_only
     if not ordered:
         best = _code_submit_button(observation)
         return [best] if best is not None else []
