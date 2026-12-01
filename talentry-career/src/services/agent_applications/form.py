@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import re
+
 from schemas.agent import FormButton, FormField, FormObservation, FormOption
 from schemas.browser import ElementInfo, PageInspection
 from services.browser.safety import APPLY_RE, NEXT_RE, SUBMIT_RE
@@ -24,14 +26,53 @@ _TEXT_TYPES = {
 }
 
 
+# File inputs are often labelled "Attach" and only their name says what they
+# take. Greenhouse's cover-letter upload, for example, is `name="cover_letter"`
+# with a visually hidden label "Attach", so trusting the label loses the field.
+_GENERIC_ELEMENT_LABELS = {
+    "attach",
+    "attach file",
+    "attachment",
+    "upload",
+    "upload file",
+    "choose file",
+    "choose files",
+    "browse",
+    "browse files",
+    "select file",
+    "add file",
+    "file",
+    "enter manually",
+}
+
+
+def _prettify_name(name: str) -> str:
+    text = re.sub(r"[_-]+", " ", name)
+    text = re.sub(
+        r"\b(?:question|field|input|q)\s*\d+\b", " ", text, flags=re.IGNORECASE
+    )
+    text = re.sub(r"\s+", " ", text).strip()
+    if not text or re.fullmatch(r"[\d\s]+", text):
+        return ""
+    pretty = text.title()
+    pretty = re.sub(r"\bCv\b", "CV", pretty)
+    pretty = re.sub(r"\bUrl\b", "URL", pretty)
+    return pretty
+
+
 def _label(element: ElementInfo) -> str:
-    return (
+    label = (
         element.label
         or element.placeholder
-        or element.name
         or element.text
         or ""
     ).strip()
+    name = (element.name or "").strip()
+    if name and (not label or normalize(label) in _GENERIC_ELEMENT_LABELS):
+        pretty = _prettify_name(name)
+        if pretty:
+            return pretty
+    return label or name
 
 
 def _kind_and_action(element: ElementInfo) -> tuple[str, str] | None:

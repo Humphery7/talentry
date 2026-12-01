@@ -260,6 +260,51 @@ DRAFT_SCHEMA: dict[str, Any] = {
 }
 
 
+_COVER_LETTER_RE = re.compile(
+    r"cover(?:ing)? letter|letter of (?:motivation|interest)|"
+    r"motivation letter|cover note|personal statement|supporting statement",
+    re.IGNORECASE,
+)
+_CV_RE = re.compile(
+    r"\b(?:resume|résumé|cv|curriculum vitae)\b", re.IGNORECASE
+)
+
+# "Attach", "Upload" and the like say nothing about what a file input takes.
+# Only these generic fields may borrow a document slot from their position.
+_GENERIC_FILE_WORDS = {
+    "attach",
+    "attachment",
+    "upload",
+    "file",
+    "files",
+    "choose",
+    "browse",
+    "select",
+    "add",
+    "document",
+    "documents",
+    "enter",
+    "manually",
+    "optional",
+}
+
+
+def _document_kind(field: FormField) -> str | None:
+    """Which document a field asks for, judging by its label and section."""
+    text = facts.normalize(f"{field.label} {field.section or ''}")
+    if _COVER_LETTER_RE.search(text):
+        return "cover_letter"
+    if _CV_RE.search(text):
+        return "cv"
+    return None
+
+
+def _generic_file_field(field: FormField) -> bool:
+    """True when the field is an unlabelled upload slot."""
+    text = facts.normalize(f"{field.label} {field.section or ''}")
+    return not text or set(text.split()) <= _GENERIC_FILE_WORDS
+
+
 def _is_open_answer(field: FormField) -> bool:
     """True when the field is an essay-style question the agent can write.
 
@@ -273,7 +318,11 @@ def _is_open_answer(field: FormField) -> bool:
         return False
     if facts.is_personal_label(label):
         return False
-    if "cover letter" in facts.normalize(label):
+    if _document_kind(field):
+        # A "Cover Letter" textarea is filled from the generated letter, and a
+        # "Resume Text" box is not an essay.
+        return False
+    if _generic_file_field(field):
         return False
     if field.kind == "textarea":
         return True
@@ -451,6 +500,7 @@ class Agent:
         self.failures: dict[str, int] = {}
         self.pinned: dict[str, int] = {}
         self._options: dict[str, list[str]] = {}
+        self._file_kinds: dict[str, str] = {}
         # Questions this run deliberately cleared. `checkpoint` must not
         # restore their old answers from the database, or the agent would
         # replay the same rejected answer forever.
@@ -779,6 +829,35 @@ class Agent:
         )
         return content, origin, notes, None, None
 
+    def file_kinds(self, observation: FormObservation) -> dict[str, str]:
+        """Which file field takes the CV and which takes the cover letter.
+
+        ATS forms often label both uploads "Attach" and only say "Resume/CV"
+        or "Cover Letter" in the heading. When a heading cannot be read, the
+        first unlabelled slot is the CV and a spare one is the letter, which is
+        what lets an optional cover-letter upload get used instead of ignored.
+        """
+        files = [field for field in observation.fields if field.kind == "file"]
+        kinds: dict[str, str] = {}
+        for field in files:
+            kind = _document_kind(field)
+            if kind:
+                kinds[field.key] = kind
+
+        generic = [
+            field
+            for field in files
+            if field.key not in kinds and _generic_file_field(field)
+        ]
+        if len(files) == 1 and generic:
+            kinds[generic[0].key] = "cv"
+        elif generic:
+            if "cv" not in kinds.values():
+                kinds[generic.pop(0).key] = "cv"
+            if generic and "cover_letter" not in kinds.values():
+                kinds[generic.pop().key] = "cover_letter"
+        return kinds
+
     def ensure_documents(self, observation: FormObservation) -> None:
         if not self.cv_text:
             raise NeedsManual(
@@ -801,9 +880,17 @@ class Agent:
             size = f", {pages} page{'s' if pages != 1 else ''}" if pages else ""
             self.log("document", f"Prepared CV ({origin}{size}).")
 
-        wants_letter = bool(self.options.get("coverLetter")) or any(
-            "cover letter" in facts.normalize(field.label)
-            for field in observation.fields
+        self._file_kinds = self.file_kinds(observation)
+        wants_letter = (
+            bool(self.options.get("coverLetter"))
+            or any(
+                kind == "cover_letter"
+                for kind in self._file_kinds.values()
+            )
+            or any(
+                _document_kind(field) == "cover_letter"
+                for field in observation.fields
+            )
         )
         if wants_letter and (
             not self.doc("cover_letter") or "cover_letter" in regenerate
@@ -943,7 +1030,8 @@ class Agent:
 
         label = facts.normalize(field.label)
         if field.kind == "file":
-            if "cover letter" in label:
+            kind = self._file_kinds.get(field.key) or _document_kind(field)
+            if kind == "cover_letter":
                 row = self.doc("cover_letter")
                 if row:
                     return self.entry(
@@ -960,7 +1048,7 @@ class Agent:
                         field=field,
                     )
                 return None
-            if "resume" in label or "cv" in label:
+            if kind == "cv":
                 row = self.doc("cv")
                 if row:
                     return self.entry(
@@ -978,16 +1066,25 @@ class Agent:
                 )
             return None
 
-        if field.kind == "textarea" and "cover letter" in label:
-            row = self.doc("cover_letter")
-            if row:
-                return self.entry(
-                    field,
-                    row["content"],
-                    "document",
-                    "draft",
-                    doc="cover_letter",
-                )
+        if field.kind == "textarea":
+            kind = self._file_kinds.get(field.key) or _document_kind(field)
+            if kind == "cover_letter":
+                row = self.doc("cover_letter")
+                if row:
+                    return self.entry(
+                        field,
+                        row["content"],
+                        "document",
+                        "draft",
+                        doc="cover_letter",
+                    )
+                if field.required:
+                    self.manual(
+                        f"Write a cover letter for “{field.label}”.",
+                        "I could not generate a usable cover letter.",
+                        field=field,
+                    )
+                return None
 
         key = facts.fact_for_label(field.label)
         if key:
@@ -1193,6 +1290,7 @@ class Agent:
         *,
         only_approved: bool = False,
     ) -> list[FormField]:
+        self._file_kinds = self.file_kinds(observation)
         if not only_approved:
             await self._ensure_options(observation)
         todo: list[FormField] = []
@@ -1596,13 +1694,10 @@ class Agent:
         if action.source == "document":
             kind = action.key
             if kind not in {"cv", "cover_letter"}:
-                label = facts.normalize(field.label)
                 kind = (
-                    "cover_letter"
-                    if "cover letter" in label
-                    else "cv"
-                    if "resume" in label or "cv" in label
-                    else ""
+                    self._file_kinds.get(field.key)
+                    or _document_kind(field)
+                    or ""
                 )
             if kind not in {"cv", "cover_letter"}:
                 raise Reject("No suitable document for this field.")

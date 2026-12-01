@@ -134,6 +134,7 @@ def agent() -> Agent:
     value.failures = {}
     value.pinned = {}
     value._options = {}
+    value._file_kinds = {}
     value._reopened = set()
     value.clicked_submit = False
     value.feedback = []
@@ -1270,3 +1271,118 @@ def test_essay_questions_are_written_instead_of_asked(monkeypatch) -> None:
     assert value.fields[spike.key].status == "draft"
     # The stale questions are gone because the agent answered them.
     assert value.attention == []
+
+
+def test_cover_letter_upload_is_recognised_from_name_or_section() -> None:
+    from services.agent_applications.agent import (
+        _document_kind,
+        _is_open_answer,
+    )
+
+    by_section = field(
+        "letter",
+        "Attach",
+        kind="file",
+        action="upload",
+        required=False,
+        section="Cover Letter",
+    )
+    resume = field(
+        "resume",
+        "Attach",
+        kind="file",
+        action="upload",
+        required=True,
+        section="Resume/CV",
+    )
+    textarea = field(
+        "letter-text",
+        "Cover Letter",
+        kind="textarea",
+        required=False,
+    )
+
+    assert _document_kind(by_section) == "cover_letter"
+    assert _document_kind(resume) == "cv"
+    # A cover-letter box must never become a generated essay question.
+    assert not _is_open_answer(textarea)
+
+
+def test_two_unlabelled_uploads_split_cv_and_cover_letter() -> None:
+    value = agent()
+    resume = FormField(
+        element_id="resume",
+        key="resume:file",
+        label="Attach",
+        kind="file",
+        action="upload",
+        required=True,
+    )
+    letter = FormField(
+        element_id="letter",
+        key="letter:file",
+        label="Attach",
+        kind="file",
+        action="upload",
+        required=False,
+    )
+    observation = FormObservation(
+        url="https://example.com",
+        title="Form",
+        text="",
+        fields=[resume, letter],
+    )
+
+    kinds = value.file_kinds(observation)
+
+    assert kinds == {resume.key: "cv", letter.key: "cover_letter"}
+
+
+def test_optional_cover_letter_slot_triggers_generation(monkeypatch) -> None:
+    value = agent()
+    value._api_key = "test-key"
+    value.fields = {}
+    value.doc = lambda kind: (
+        {"version": 1, "content": "CV"} if kind == "cv" else None
+    )
+    letter = field(
+        "letter",
+        "Attach",
+        kind="file",
+        action="upload",
+        required=False,
+        section="Cover Letter",
+    )
+    observation = FormObservation(
+        url="https://example.com",
+        title="Form",
+        text="",
+        fields=[letter],
+    )
+    added: list[tuple[str, str]] = []
+
+    def fake_generate_letter(*args: object, **kwargs: object):
+        return "Dear Hiring Team,\n\nI am interested.\n", []
+
+    def fake_add_doc(
+        conn: object,
+        application_id: object,
+        kind: str,
+        content: str,
+        origin: str,
+        notes: list[str],
+        pdf: bytes | None = None,
+    ) -> int:
+        added.append((kind, origin))
+        return 1
+
+    monkeypatch.setattr(
+        agent_module.documents, "generate_cover_letter", fake_generate_letter
+    )
+    monkeypatch.setattr(agent_module.store, "add_doc", fake_add_doc)
+    monkeypatch.setattr(agent_module.store, "event", lambda *a, **k: None)
+
+    value.ensure_documents(observation)
+
+    # The slot is optional, but it exists, so the letter is prepared for it.
+    assert ("cover_letter", "generated") in added

@@ -214,3 +214,45 @@ def test_readiness_requires_cv_and_positioning() -> None:
             "headline": "Engineer",
         }
     ) == []
+
+
+def test_generic_upload_labels_fall_back_to_the_field_name() -> None:
+    inspection = PageInspection(
+        url="https://example.com/apply",
+        title="Apply",
+        text="",
+        ready_state="complete",
+        elements=[
+            element(
+                id="resume",
+                tag="input",
+                type="file",
+                label="Attach",
+                name="resume",
+            ),
+            element(
+                id="cover_letter",
+                tag="input",
+                type="file",
+                label="Attach",
+                name="cover_letter",
+            ),
+            element(
+                id="question_1",
+                tag="input",
+                type="file",
+                label="Attach",
+                name="question_20460799004",
+            ),
+        ],
+    )
+
+    observation = build_observation(inspection)
+
+    # The real name wins over the repeated "Attach" button label; an opaque
+    # question id keeps the visible label rather than becoming "Question ...".
+    assert [field.label for field in observation.fields] == [
+        "Resume",
+        "Cover Letter",
+        "Attach",
+    ]
