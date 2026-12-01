@@ -2306,10 +2306,24 @@ class Agent:
 
             if observation.signals.captcha:
                 # The site only shows this after a submit it would not take,
-                # so say so instead of blaming the form.
-                raise NeedsManual(
+                # so say so instead of blaming the form. The screenshot has to
+                # be stored here: the hand-off path keeps the previous one, so
+                # the candidate would be shown an old page instead of the
+                # puzzle they have to solve.
+                error = (
                     "A CAPTCHA is blocking submission. Complete it yourself."
                 )
+                store.finish(
+                    self.conn,
+                    self.application_id,
+                    "unconfirmed",
+                    result={"outcome": "captcha", "url": observation.url},
+                    error=error,
+                    screenshot=screenshot,
+                    attention=[],
+                )
+                self.log("unconfirmed", error[:120])
+                return "captcha"
 
             if _verification_challenge(observation):
                 if not allow_code:

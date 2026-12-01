@@ -960,10 +960,10 @@ def test_read_outcome_says_the_form_was_not_accepted(monkeypatch) -> None:
 
 def test_read_outcome_names_a_captcha_instead_of_the_form(monkeypatch) -> None:
     """A challenge the candidate can see is worth saying; a form is not."""
-    from services.agent_applications.agent import NeedsManual
     from services.agent_applications import agent as module
 
     value = agent()
+    finished: dict[str, object] = {}
     observation = FormObservation(
         url="https://example.com/apply",
         title="Apply",
@@ -1004,15 +1004,21 @@ def test_read_outcome_names_a_captcha_instead_of_the_form(monkeypatch) -> None:
         module, "build_observation", lambda _inspection: observation
     )
     monkeypatch.setattr(module.store, "event", lambda *args, **kwargs: None)
+    monkeypatch.setattr(
+        module.store,
+        "finish",
+        lambda conn, app, status, **cols: finished.update(
+            status=status, **cols
+        ),
+    )
     value.tools = Tools()
     value.session = Shot()
 
-    try:
-        asyncio.run(value.read_outcome())
-    except NeedsManual as exc:
-        assert "CAPTCHA" in str(exc)
-    else:
-        raise AssertionError("the CAPTCHA should be reported, not the form")
+    assert asyncio.run(value.read_outcome()) == "captcha"
+    assert "CAPTCHA" in str(finished["error"])
+    assert finished["result"]["outcome"] == "captcha"
+    # The candidate is shown the page with the puzzle on it, not an old one.
+    assert finished["screenshot"]
 
 
 def test_read_outcome_admits_it_cannot_confirm_without_claiming_failure(
