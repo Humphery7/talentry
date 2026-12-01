@@ -1272,6 +1272,17 @@ class Agent:
         entry.note = str(exc)
 
         options = getattr(exc, "options", None)
+        if "no longer on the page" in str(exc):
+            # The panel was redrawn between reading and filling it, which is a
+            # race, not a rejected answer: say so instead of blaming the page.
+            self.manual(
+                f"I could not fill “{field.label}”.",
+                "The page redrew this field while I was filling it, so the "
+                "answer did not stick. Click Try again and I will fill it "
+                "now, or open the employer’s page to finish this field.",
+                field=field,
+            )
+            return False
         if options:
             # Keep the site's real choices on the field so the review screen
             # can show a picker instead of the free-text box that failed.
@@ -2292,6 +2303,13 @@ class Agent:
             last = observation
             if self._record_submitted(observation, screenshot):
                 return "submitted"
+
+            if observation.signals.captcha:
+                # The site only shows this after a submit it would not take,
+                # so say so instead of blaming the form.
+                raise NeedsManual(
+                    "A CAPTCHA is blocking submission. Complete it yourself."
+                )
 
             if _verification_challenge(observation):
                 if not allow_code:

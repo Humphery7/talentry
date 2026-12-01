@@ -499,3 +499,73 @@ async def _fill_segmented_code_without_paste() -> None:
 
 def test_a_code_box_group_without_paste_still_gets_typed() -> None:
     asyncio.run(_fill_segmented_code_without_paste())
+
+
+PASSIVE_CAPTCHA_HTML = """
+<!doctype html>
+<html>
+  <head><title>Apply</title></head>
+  <body>
+    <form>
+      <div class="ashby-application-form-autofill-input-root">
+        <p>Autofill from resume</p>
+        <input id="autofill" type="file">
+      </div>
+      <label for="resume">Resume</label>
+      <input id="resume" type="file">
+      <!-- Lever ships this on every application page, 0px tall, and only
+           shows a puzzle when it decides to challenge. -->
+      <div id="h-captcha" class="h-captcha" style="height:0;overflow:hidden">
+      </div>
+      <button type="submit">Submit application</button>
+    </form>
+  </body>
+</html>
+"""
+
+
+async def _read_passive_captcha_page() -> None:
+    session = BrowserSession(headless=True, channel=CHANNEL)
+    try:
+        await session.start()
+    except PlaywrightError as exc:
+        message = str(exc)
+        if (
+            "Executable doesn't exist" in message
+            or "does not support" in message
+            or "missing dependencies" in message
+            or "is not found" in message
+        ):
+            pytest.skip(f"Playwright browser unavailable: {message}")
+        raise
+
+    try:
+        page = session.page
+        await page.set_content(PASSIVE_CAPTCHA_HTML)
+        tools = session.tools
+
+        inspection = await tools.inspect_page()
+        observation = build_observation(inspection)
+        file_fields = [field for field in observation.fields if field.kind == "file"]
+        # Only the real resume upload counts; the autofill helper redraws the
+        # form when it parses a file, so it must stay out of the plan.
+        assert [field.label for field in file_fields] == ["Resume"]
+        assert observation.signals.captcha is False
+
+        # A challenge the candidate can actually see is still reported.
+        await page.evaluate(
+            """() => {
+              const el = document.createElement('div');
+              el.className = 'h-captcha';
+              el.style.cssText = 'width:300px;height:80px';
+              document.body.appendChild(el);
+            }"""
+        )
+        shown = build_observation(await tools.inspect_page())
+        assert shown.signals.captcha is True
+    finally:
+        await session.close()
+
+
+def test_a_hidden_captcha_widget_is_not_a_blocking_challenge() -> None:
+    asyncio.run(_read_passive_captcha_page())

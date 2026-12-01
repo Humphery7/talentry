@@ -958,6 +958,63 @@ def test_read_outcome_says_the_form_was_not_accepted(monkeypatch) -> None:
     assert "It went through" in str(finished["error"])
 
 
+def test_read_outcome_names_a_captcha_instead_of_the_form(monkeypatch) -> None:
+    """A challenge the candidate can see is worth saying; a form is not."""
+    from services.agent_applications.agent import NeedsManual
+    from services.agent_applications import agent as module
+
+    value = agent()
+    observation = FormObservation(
+        url="https://example.com/apply",
+        title="Apply",
+        text="Submit your application",
+        fields=[
+            FormField(
+                element_id="name",
+                key="name:text",
+                label="Name",
+                kind="text",
+                action="fill",
+            )
+        ],
+        buttons=[
+            FormButton(
+                element_id="submit",
+                text="Submit application",
+                kind="button",
+                is_submit=True,
+            )
+        ],
+        signals=PageSignals(captcha=True),
+    )
+
+    class Tools:
+        async def inspect_page(self) -> object:
+            return object()
+
+    class Shot:
+        async def screenshot_jpeg(self) -> bytes:
+            return b"jpeg"
+
+    async def no_sleep(_seconds: float) -> None:
+        return None
+
+    monkeypatch.setattr(module.asyncio, "sleep", no_sleep)
+    monkeypatch.setattr(
+        module, "build_observation", lambda _inspection: observation
+    )
+    monkeypatch.setattr(module.store, "event", lambda *args, **kwargs: None)
+    value.tools = Tools()
+    value.session = Shot()
+
+    try:
+        asyncio.run(value.read_outcome())
+    except NeedsManual as exc:
+        assert "CAPTCHA" in str(exc)
+    else:
+        raise AssertionError("the CAPTCHA should be reported, not the form")
+
+
 def test_read_outcome_admits_it_cannot_confirm_without_claiming_failure(
     monkeypatch,
 ) -> None:

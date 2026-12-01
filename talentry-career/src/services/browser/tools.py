@@ -175,6 +175,12 @@ INSPECT_JS = r"""
       }
       const fileInput = tag === 'input' && type === 'file';
       if (!isVisible(el) && !fileInput) continue;
+      // Ashby's "Autofill from resume" box is an uploader that parses the CV
+      // and redraws the whole form. It is not an application field, and using
+      // it made every element id below it go stale mid-run.
+      if (fileInput && el.closest(
+        '[class*="autofill" i], [id*="autofill" i], [data-autofill]'
+      )) continue;
       let id = el.getAttribute('data-talentry-id');
       if (!id || !idPattern.test(id)) {
         id = `${prefix}${++counter}`;
@@ -279,13 +285,26 @@ INSPECT_JS = r"""
     }
   }
 
-  const captcha = document.querySelector(
+  // Job boards such as Lever ship a passive hCaptcha container that is
+  // always in the DOM but rendered 0px tall, and only shows a puzzle when it
+  // decides to challenge. Counting its presence reported a CAPTCHA on pages
+  // where the candidate could see nothing, so only count a challenge that is
+  // actually on screen.
+  const challengeShown = (el) => {
+    const box = el.getBoundingClientRect();
+    if (box.width < 20 || box.height < 20) return false;
+    const style = getComputedStyle(el);
+    return style.display !== 'none' &&
+      style.visibility !== 'hidden' &&
+      Number(style.opacity || '1') > 0.05;
+  };
+  const captcha = [...document.querySelectorAll(
     '.g-recaptcha:not([data-size="invisible"]), .h-captcha, .cf-turnstile, ' +
     'iframe[src*="hcaptcha"], iframe[src*="turnstile"], ' +
     'iframe[title*="recaptcha challenge"]'
-  );
+  )].some(challengeShown);
   const signals = {
-    captcha: Boolean(captcha),
+    captcha,
     login: Boolean(document.querySelector('input[type="password"]')),
     text_fields: elements.filter((el) => (
       ['text', 'textarea', 'combobox', 'email', 'tel', 'url', 'password'].includes(el.type) ||
