@@ -424,6 +424,61 @@ def test_submit_reads_the_page_back_after_filling() -> None:
     assert observation.fields[0].value == "Ufuoma-oghene"
 
 
+def test_submit_waits_for_a_form_that_paints_after_the_page_loads(
+    monkeypatch,
+) -> None:
+    value = agent()
+
+    async def no_sleep(seconds: float) -> None:
+        return None
+
+    monkeypatch.setattr(agent_module.asyncio, "sleep", no_sleep)
+
+    blank = FormObservation(
+        url="https://example.com/apply", title="", text=""
+    )
+    ready = FormObservation(
+        url="https://example.com/apply",
+        title="Apply",
+        text="",
+        fields=[field("first-name", "First Name", required=True)],
+        buttons=[
+            FormButton(
+                element_id="submit",
+                text="Submit Application",
+                kind="button",
+            )
+        ],
+    )
+    reads = [blank, blank, ready]
+
+    async def read() -> FormObservation:
+        return reads.pop(0)
+
+    value._read = read  # type: ignore[method-assign]
+
+    observation = asyncio.run(value._await_form())
+
+    # A page that is still blank is not a page without a submit button.
+    assert value._submit(observation).text == "Submit Application"
+    assert reads == []
+
+
+def test_a_page_that_never_loaded_is_not_a_missing_button() -> None:
+    from services.agent_applications.agent import _no_submit_reason
+
+    blank = FormObservation(url="https://example.com/apply", title="", text="")
+    loaded = FormObservation(
+        url="https://example.com/apply",
+        title="Apply",
+        text="",
+        fields=[field("first-name", "First Name", required=True)],
+    )
+
+    assert "never finished loading" in _no_submit_reason(blank)
+    assert "submit button" in _no_submit_reason(loaded)
+
+
 def test_submit_still_stops_if_the_site_keeps_the_field_empty() -> None:
     value = agent()
     tools = SubmitPage(keep_values=False)

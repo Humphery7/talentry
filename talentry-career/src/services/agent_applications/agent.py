@@ -180,6 +180,21 @@ def _code_submit_buttons(observation: FormObservation) -> list[FormButton]:
     return enabled + [button for button in ordered if button.disabled]
 
 
+def _no_submit_reason(observation: FormObservation) -> str:
+    """What to tell the candidate when there is nothing to click."""
+    if not observation.fields and not observation.buttons:
+        # Nothing at all on the page: it never rendered, which is a different
+        # problem from a form whose submit button the agent cannot name.
+        return (
+            "The employer’s page never finished loading the application "
+            "form, so there was nothing to submit. Open the page and finish "
+            "this application yourself."
+        )
+    return (
+        "I could not find the submit button. Finish this application yourself."
+    )
+
+
 def _same_number(expected: str, actual: str) -> bool:
     """Same digits, different punctuation: “+2349065637151” vs “+234 906 563 7151”.
 
@@ -2007,6 +2022,26 @@ class Agent:
         self.check_blockers(observation)
         return observation
 
+    async def _await_form(self, seconds: float = 30.0) -> FormObservation:
+        """Read the page until the form and its submit button have painted.
+
+        Single-page boards such as Ashby render the whole form client-side;
+        the page is blank for the first seconds after navigation. One read is
+        therefore not enough to decide there is no submit button.
+        """
+        observation = await self._read()
+        waited = 0.0
+        while (
+            self._submit(observation) is None
+            and not observation.signals.confirmation
+            and not observation.signals.captcha
+            and waited < seconds
+        ):
+            await asyncio.sleep(1.0)
+            waited += 1.0
+            observation = await self._read()
+        return observation
+
     def _require_approved(self, todo: list[FormField]) -> None:
         """Stop if the site now needs something that was never approved."""
         missing = [field.label for field in todo if field.required]
@@ -2102,6 +2137,10 @@ class Agent:
         if not result.ok:
             raise ActionError(result.message)
 
+        # Client-rendered job boards paint their form seconds after the page
+        # loads. Inspecting once read an empty page and reported a missing
+        # submit button on a form that was merely still loading.
+        observation = await self._await_form()
         observation = await self._settle_and_verify()
         for _ in range(3):
             next_button = self._next(observation)
@@ -2124,10 +2163,13 @@ class Agent:
 
         button = self._submit(observation)
         if button is None:
-            raise NeedsManual(
-                "I could not find the submit button. "
-                "Finish this application yourself."
+            self.log(
+                "submit",
+                f"No submit button on {observation.url} after waiting: "
+                f"{len(observation.fields)} fields, "
+                f"{len(observation.buttons)} buttons.",
             )
+            raise NeedsManual(_no_submit_reason(observation))
 
         row = store.get_application(self.conn, self.application_id)
         if (
