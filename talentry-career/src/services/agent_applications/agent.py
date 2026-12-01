@@ -2097,7 +2097,6 @@ class Agent:
         field = _code_field(observation)
         if field is None or _code_submit_button(observation) is None:
             return None
-        candidates = _code_submit_buttons(observation)
         # Let the page submit itself while the code goes in. These boxes are the
         # last step before the application leaves, and the send can come from
         # the last character; the submit guard would otherwise swallow it and
@@ -2124,6 +2123,9 @@ class Agent:
         ):
             # Typing was all it took; the page has already answered.
             return await self.read_outcome(allow_code=False)
+        # Rank again from the fresh inspection: the submit button may have just
+        # become enabled, and the state cached before the fill is stale.
+        candidates = _code_submit_buttons(observation)
         clicked: list[str] = []
         for button in candidates[:2]:
             if button.disabled:
