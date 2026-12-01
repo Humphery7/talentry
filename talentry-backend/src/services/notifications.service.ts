@@ -16,10 +16,11 @@ function isMissingTable(err: unknown): boolean {
   return (err as { code?: string }).code === MISSING_TABLE;
 }
 
-// A submitted or cancelled application has no open questions left, so its
-// notifications stop being shown even before the cleanup job removes them.
+// A notification is only shown while it still describes the application. Once
+// the user answers a question, approves, submits or cancels, the older message
+// no longer applies and disappears even before the cleanup job deletes it.
 const STILL_RELEVANT = `(n.agent_application_id IS NULL
-  OR a.status NOT IN ('submitted', 'cancelled'))`;
+  OR (a.status NOT IN ('submitted', 'cancelled') AND a.status = n.kind))`;
 
 export async function list(userId: string) {
   try {
