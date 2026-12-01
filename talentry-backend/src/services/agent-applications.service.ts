@@ -441,6 +441,12 @@ export function markSubmittedManually(userId: string, id: string) {
        WHERE id = $1`,
       [id, JSON.stringify({ manual: true })],
     );
+    // The application is done, so its messages are no longer actionable.
+    await db
+      .query(`DELETE FROM notifications WHERE agent_application_id = $1`, [id])
+      .catch((err: { code?: string }) => {
+        if (err.code !== '42P01') throw err;
+      });
     await event(db, id, 'submitted', 'You marked this as submitted yourself.');
     return { status: 'submitted' };
   });

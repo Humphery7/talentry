@@ -16,26 +16,36 @@ function isMissingTable(err: unknown): boolean {
   return (err as { code?: string }).code === MISSING_TABLE;
 }
 
+// A submitted or cancelled application has no open questions left, so its
+// notifications stop being shown even before the cleanup job removes them.
+const STILL_RELEVANT = `(n.agent_application_id IS NULL
+  OR a.status NOT IN ('submitted', 'cancelled'))`;
+
 export async function list(userId: string) {
   try {
     const { rows } = await pool.query<NotificationItem>(
-      `SELECT id,
-              agent_application_id AS "applicationId",
-              kind,
-              title,
-              body,
-              read_at AS "readAt",
-              created_at AS "createdAt"
-       FROM notifications
-       WHERE user_id = $1
-       ORDER BY created_at DESC
+      `SELECT n.id,
+              n.agent_application_id AS "applicationId",
+              n.kind,
+              n.title,
+              n.body,
+              n.read_at AS "readAt",
+              n.created_at AS "createdAt"
+       FROM notifications n
+       LEFT JOIN agent_applications a ON a.id = n.agent_application_id
+       WHERE n.user_id = $1
+         AND ${STILL_RELEVANT}
+       ORDER BY n.created_at DESC
        LIMIT 30`,
       [userId],
     );
     const unread = await pool.query<{ n: number }>(
       `SELECT count(*)::int AS n
-       FROM notifications
-       WHERE user_id = $1 AND read_at IS NULL`,
+       FROM notifications n
+       LEFT JOIN agent_applications a ON a.id = n.agent_application_id
+       WHERE n.user_id = $1
+         AND n.read_at IS NULL
+         AND ${STILL_RELEVANT}`,
       [userId],
     );
     return { unread: unread.rows[0]?.n ?? 0, items: rows };

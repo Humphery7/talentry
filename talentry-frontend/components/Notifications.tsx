@@ -51,7 +51,12 @@ export default function Notifications() {
   return (
     <div className="account" ref={box}>
       <button className="ib" aria-label={`Notifications${data.unread ? `, ${data.unread} unread` : ''}`} aria-haspopup="menu" aria-expanded={open} onClick={() => void toggle()}>
-        <Icon n="mail" />{data.unread > 0 && <span className="dot" />}
+        <Icon n="mail" />
+        {data.unread > 0 && (
+          <span className="dot count" aria-hidden="true">
+            {data.unread > 9 ? '9+' : data.unread}
+          </span>
+        )}
       </button>
       {open && (
         <div className="usermenu" role="menu" style={{ width: 320, maxHeight: 400, overflow: 'auto' }}>

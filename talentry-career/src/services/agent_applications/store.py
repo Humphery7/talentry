@@ -359,6 +359,12 @@ def finish(
     )
     if cur.rowcount == 0:
         raise Cancelled()
+    if status in {"submitted", "cancelled"}:
+        # Nothing on this application needs an answer any more.
+        conn.execute(
+            "DELETE FROM notifications WHERE agent_application_id = %s",
+            (application_id,),
+        )
 
 
 def requeue(
@@ -891,5 +897,9 @@ def cancel(
         WHERE id = %s AND user_id = %s
         """,
         (application_id, user_id),
+    )
+    conn.execute(
+        "DELETE FROM notifications WHERE agent_application_id = %s",
+        (application_id,),
     )
     event(conn, application_id, "cancelled", "The candidate cancelled.")

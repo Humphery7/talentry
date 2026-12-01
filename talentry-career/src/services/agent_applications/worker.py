@@ -118,6 +118,10 @@ class Worker:
         outcome: str,
         body: str | None = None,
     ) -> None:
+        # A finished application needs no message: it would only sit in the
+        # list until the user clears it.
+        if outcome == "submitted":
+            return
         messages = {
             "needs_input": (
                 "Application needs your input",
