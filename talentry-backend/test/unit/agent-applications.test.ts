@@ -11,6 +11,7 @@ import {
   documentPdf,
   get,
   list,
+  listSubmitted,
   start,
 } from '../../src/services/agent-applications.service.js';
 import {
@@ -21,6 +22,7 @@ import {
   parseFieldEdit,
   parseQueueTop,
   parseRetry,
+  parseSubmittedPage,
 } from '../../src/validators/agent-applications.validator.js';
 
 function jsonResponse(body: unknown, status = 202) {
@@ -70,7 +72,7 @@ describe('agent applications service', () => {
     errorSpy.mockRestore();
   });
 
-  it('lists applications from the database without screenshots', async () => {
+  it('lists active applications plus a capped submitted preview', async () => {
     query.mockResolvedValueOnce({
       rows: [
         {
@@ -80,26 +82,66 @@ describe('agent applications service', () => {
           jobTitle: 'Engineer',
           company: 'Acme',
           attentionCount: 0,
+          submittedTotal: 3,
+          rn: 1,
         },
       ],
     });
 
-    const rows = await list('user-1');
+    const result = await list('user-1');
 
     expect(query).toHaveBeenCalledWith(
       expect.stringContaining('FROM agent_applications'),
-      ['user-1'],
+      ['user-1', 20],
     );
-    expect(rows).toEqual([
+    expect(result).toEqual({
+      items: [
+        {
+          id: 'app-1',
+          jobId: 7,
+          status: 'queued',
+          jobTitle: 'Engineer',
+          company: 'Acme',
+          attentionCount: 0,
+        },
+      ],
+      submittedTotal: 3,
+    });
+  });
+
+  it('pages the submitted archive with a cursor', async () => {
+    query.mockResolvedValueOnce({
+      rows: [
+        {
+          id: '11111111-1111-4111-8111-111111111111',
+          jobId: '7',
+          status: 'submitted',
+          jobTitle: 'Engineer',
+          company: 'Acme',
+          attentionCount: 0,
+          createdAt: '2026-01-02T00:00:00.000Z',
+        },
+      ],
+    });
+
+    const result = await listSubmitted('user-1', { limit: 1 });
+
+    expect(query).toHaveBeenCalledWith(
+      expect.stringContaining("a.status = 'submitted'"),
+      ['user-1', null, null, 1],
+    );
+    expect(result.items).toEqual([
       {
-        id: 'app-1',
+        id: '11111111-1111-4111-8111-111111111111',
         jobId: 7,
-        status: 'queued',
+        status: 'submitted',
         jobTitle: 'Engineer',
         company: 'Acme',
         attentionCount: 0,
+        createdAt: '2026-01-02T00:00:00.000Z',
       },
     ]);
+    expect(result.nextCursor).toEqual(expect.any(String));
   });
 
   it('returns an empty list when the agent tables have not been created', async () => {
@@ -107,7 +149,10 @@ describe('agent applications service', () => {
       Object.assign(new Error('missing'), { code: '42P01' }),
     );
 
-    await expect(list('user-1')).resolves.toEqual([]);
+    await expect(list('user-1')).resolves.toEqual({
+      items: [],
+      submittedTotal: 0,
+    });
   });
 
   it('adds ordered fields, grouped documents and activity to a detail', async () => {
@@ -293,6 +338,28 @@ describe('agent applications validators', () => {
     expect(parseRetry({ confirmNotSubmitted: true })).toEqual({
       confirmNotSubmitted: true,
     });
+  });
+
+  it('validates submitted archive paging', () => {
+    expect(parseSubmittedPage({})).toEqual({ limit: 20, before: null });
+    expect(parseSubmittedPage({ limit: '10' })).toEqual({
+      limit: 10,
+      before: null,
+    });
+    expect(() => parseSubmittedPage({ limit: '0' })).toThrow();
+    expect(() => parseSubmittedPage({ limit: '51' })).toThrow();
+
+    const cursor = Buffer.from(
+      '2026-01-02T00:00:00.000Z|11111111-1111-4111-8111-111111111111',
+    ).toString('base64url');
+    expect(parseSubmittedPage({ cursor })).toEqual({
+      limit: 20,
+      before: {
+        createdAt: '2026-01-02T00:00:00.000Z',
+        id: '11111111-1111-4111-8111-111111111111',
+      },
+    });
+    expect(() => parseSubmittedPage({ cursor: 'not-a-cursor' })).toThrow();
   });
 
   it('validates an optional document version', () => {

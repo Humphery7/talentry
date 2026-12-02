@@ -12,6 +12,7 @@ import {
   parseFieldEdit,
   parseQueueTop,
   parseRetry,
+  parseSubmittedPage,
 } from '../validators/agent-applications.validator.js';
 
 export const agentApplicationsRoutes = Router();
@@ -38,6 +39,17 @@ agentApplicationsRoutes.post(
 agentApplicationsRoutes.get('/', async (req: Request, res: Response) => {
   res.json(await agentApplicationsService.list(uid(req)));
 });
+
+// Declared before `/:id` so "submitted" is not read as an application id.
+agentApplicationsRoutes.get(
+  '/submitted',
+  async (req: Request, res: Response) => {
+    const { limit, before } = parseSubmittedPage(req.query);
+    res.json(
+      await agentApplicationsService.listSubmitted(uid(req), { limit, before }),
+    );
+  },
+);
 
 agentApplicationsRoutes.get('/:id', async (req: Request, res: Response) => {
   res.json(await agentApplicationsService.get(uid(req), id(req)));

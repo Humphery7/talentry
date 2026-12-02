@@ -2,7 +2,7 @@
 import Link from 'next/link'
 import { useCallback, useEffect, useState } from 'react'
 import { loadSession } from '@/lib/auth'
-import { ApiError, call, STATUS_TEXT, type Row, type Status } from '@/lib/applications'
+import { ApiError, call, STATUS_TEXT, type ApplicationList, type Row, type Status } from '@/lib/applications'
 
 const GROUPS: [string, Status[]][] = [
   ['Needs your attention', ['needs_input', 'pending_approval', 'awaiting_code', 'unconfirmed']],
@@ -12,14 +12,14 @@ const GROUPS: [string, Status[]][] = [
 ]
 
 export default function ApplicationsList() {
-  const [rows, setRows] = useState<Row[] | null>(null)
+  const [data, setData] = useState<ApplicationList | null>(null)
   const [msg, setMsg] = useState('')
   const [authed, setAuthed] = useState(true)
   const [busy, setBusy] = useState(false)
 
   const load = useCallback(async () => {
     if (!loadSession()) { setAuthed(false); return }
-    try { setRows(await call<Row[]>('')) } catch { /* keep the last list */ }
+    try { setData(await call<ApplicationList>('')) } catch { /* keep the last list */ }
   }, [])
 
   useEffect(() => {
@@ -47,7 +47,11 @@ export default function ApplicationsList() {
   if (!authed) {
     return <div className="panel"><Link href="/?auth=login" style={{ textDecoration: 'underline' }}>Log in</Link> to see your applications.</div>
   }
-  if (!rows) return <div className="panel">Loading applications…</div>
+  if (!data) return <div className="panel">Loading applications…</div>
+
+  const rows = data.items
+  const submittedShown = rows.filter(row => row.status === 'submitted').length
+  const moreSubmitted = data.submittedTotal > submittedShown
 
   return (
     <div>
@@ -82,6 +86,14 @@ export default function ApplicationsList() {
                 </Link>
               ))}
             </div>
+            {title === 'Done' && moreSubmitted && (
+              <p className="m" style={{ margin: '12px 0 0' }}>
+                Showing the {submittedShown} most recent of {data.submittedTotal}.{' '}
+                <Link href="/applications/submitted" style={{ textDecoration: 'underline' }}>
+                  View all submitted
+                </Link>
+              </p>
+            )}
           </section>
         )
       })}

@@ -108,6 +108,18 @@ export interface Row {
   error: string | null
   attentionCount: number
   updatedAt: string
+  createdAt?: string
+  submittedAt?: string | null
+}
+
+export interface ApplicationList {
+  items: Row[]
+  submittedTotal: number
+}
+
+export interface SubmittedPage {
+  items: Row[]
+  nextCursor: string | null
 }
 
 export interface Batch {
@@ -159,6 +171,13 @@ export async function documentPdf(
 
 export function applyWithAgent(jobIds: number[]) {
   return call<Batch>('', 'POST', { jobIds })
+}
+
+/** One page of the submitted archive, newest first. */
+export function listSubmitted(cursor?: string | null) {
+  const params = new URLSearchParams({ limit: '20' })
+  if (cursor) params.set('cursor', cursor)
+  return call<SubmittedPage>(`/submitted?${params.toString()}`)
 }
 
 export function notificationCall<T>(path: string, method = 'GET', body?: unknown): Promise<T> {

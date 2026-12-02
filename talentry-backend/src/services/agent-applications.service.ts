@@ -15,6 +15,10 @@ export interface AgentApplicationBatch {
   skipped: number[];
 }
 
+// The main page shows this many submitted applications; older ones live in
+// the paginated archive so a long history cannot push active work off screen.
+export const SUBMITTED_PREVIEW_LIMIT = 20;
+
 interface CareerAttention {
   id: string;
   kind: 'question' | 'manual' | 'code';
@@ -270,6 +274,70 @@ export async function queueTop(
 export async function list(userId: string) {
   try {
     const { rows } = await pool.query(
+      `WITH mine AS (
+         SELECT a.id,
+                a.batch_id AS "batchId",
+                a.job_id AS "jobId",
+                a.status,
+                a.platform,
+                a.apply_url AS "applyUrl",
+                j.title AS "jobTitle",
+                c.name AS company,
+                a.error,
+                COALESCE(jsonb_array_length(a.warnings), 0) AS "warningCount",
+                (
+                  SELECT count(*)::int
+                  FROM jsonb_array_elements(a.attention) item
+                  WHERE item ->> 'answer' IS NULL
+                ) AS "attentionCount",
+                a.created_at AS "createdAt",
+                a.updated_at AS "updatedAt",
+                a.approved_at AS "approvedAt",
+                a.submitted_at AS "submittedAt",
+                count(*) FILTER (WHERE a.status = 'submitted') OVER () AS "submittedTotal",
+                row_number() OVER (
+                  PARTITION BY (a.status = 'submitted')
+                  ORDER BY a.created_at DESC, a.id DESC
+                ) AS rn
+         FROM agent_applications a
+         JOIN jobs j ON j.id = a.job_id
+         LEFT JOIN companies c ON c.slug = j.company_slug
+         WHERE a.user_id = $1
+       )
+       SELECT * FROM mine
+       WHERE status <> 'submitted' OR rn <= $2
+       ORDER BY "createdAt" DESC, id DESC`,
+      [userId, SUBMITTED_PREVIEW_LIMIT],
+    );
+    const submittedTotal = rows.length
+      ? Number(rows[0].submittedTotal ?? 0)
+      : 0;
+    return {
+      items: rows.map(({ rn: _rn, submittedTotal: _total, ...row }) => ({
+        ...row,
+        jobId: Number(row.jobId),
+      })),
+      submittedTotal,
+    };
+  } catch (err) {
+    if (isMissingTable(err)) return { items: [], submittedTotal: 0 };
+    throw err;
+  }
+}
+
+/**
+ * The paginated archive behind "View all submitted". Newest first, keyed by
+ * (created_at, id) so a page is stable even when new applications arrive.
+ */
+export async function listSubmitted(
+  userId: string,
+  options: {
+    limit: number;
+    before?: { createdAt: string; id: string } | null;
+  },
+) {
+  try {
+    const { rows } = await pool.query(
       `SELECT a.id,
               a.batch_id AS "batchId",
               a.job_id AS "jobId",
@@ -293,16 +361,46 @@ export async function list(userId: string) {
        JOIN jobs j ON j.id = a.job_id
        LEFT JOIN companies c ON c.slug = j.company_slug
        WHERE a.user_id = $1
-       ORDER BY a.created_at DESC
-       LIMIT 50`,
-      [userId],
+         AND a.status = 'submitted'
+         AND (
+           $2::timestamptz IS NULL
+           OR (a.created_at, a.id) < ($2::timestamptz, $3::uuid)
+         )
+       ORDER BY a.created_at DESC, a.id DESC
+       LIMIT $4`,
+      [
+        userId,
+        options.before?.createdAt ?? null,
+        options.before?.id ?? null,
+        options.limit,
+      ],
     );
-    return rows.map((row) => ({ ...row, jobId: Number(row.jobId) }));
+    const items = rows.map((row) => ({ ...row, jobId: Number(row.jobId) }));
+    const last = items.at(-1) as { createdAt: string; id: string } | undefined;
+    const nextCursor =
+      items.length === options.limit && last
+        ? encodeApplicationCursor(last.createdAt, last.id)
+        : null;
+    return { items, nextCursor };
   } catch (err) {
-    if (isMissingTable(err)) return [];
+    if (isMissingTable(err)) return { items: [], nextCursor: null };
     throw err;
   }
 }
+
+export function encodeApplicationCursor(
+  createdAt: string | Date,
+  id: string,
+): string {
+  // pg returns timestamptz as a Date; normalise it so the cursor round-trips
+  // through Postgres as an ISO timestamp rather than a locale-dependent string.
+  const iso =
+    createdAt instanceof Date
+      ? createdAt.toISOString()
+      : new Date(createdAt).toISOString();
+  return Buffer.from(`${iso}|${id}`).toString('base64url');
+}
+
 
 export async function get(userId: string, id: string) {
   const detail = await getCareer<CareerDetail>(

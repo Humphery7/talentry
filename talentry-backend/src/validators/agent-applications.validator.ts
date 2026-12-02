@@ -112,6 +112,38 @@ export function parseQueueTop(body: Input = {}): { limit: number } {
   return { limit };
 }
 
+export function parseSubmittedPage(query: Input = {}): {
+  limit: number;
+  before: { createdAt: string; id: string } | null;
+} {
+  const errors: string[] = [];
+  const limit = query.limit === undefined ? 20 : Number(query.limit);
+  if (!Number.isInteger(limit) || limit < 1 || limit > 50) {
+    errors.push('limit must be an integer between 1 and 50');
+  }
+
+  let before: { createdAt: string; id: string } | null = null;
+  if (query.cursor !== undefined && query.cursor !== '') {
+    if (typeof query.cursor !== 'string') {
+      errors.push('cursor must be a string');
+    } else {
+      try {
+        const raw = Buffer.from(query.cursor, 'base64url').toString('utf8');
+        const [createdAt, id] = raw.split('|');
+        if (!createdAt || Number.isNaN(Date.parse(createdAt)) || !UUID.test(id ?? '')) {
+          throw new Error('invalid cursor');
+        }
+        before = { createdAt, id };
+      } catch {
+        errors.push('cursor is not valid');
+      }
+    }
+  }
+
+  throwIfInvalid(errors);
+  return { limit, before };
+}
+
 export function parseRetry(body: Input = {}): {
   confirmNotSubmitted: boolean;
 } {
