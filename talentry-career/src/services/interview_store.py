@@ -60,6 +60,52 @@ def latest_attempt(
         return cur.fetchone()
 
 
+def recent_questions(
+    conn: psycopg.Connection,
+    user_id: UUID,
+    job_id: int,
+    *,
+    attempts: int = 2,
+    limit: int = 24,
+) -> list[str]:
+    """Questions from the last few attempts, so a new one does not repeat them."""
+    with conn.cursor(row_factory=dict_row) as cur:
+        cur.execute(
+            """
+            SELECT assessment_public
+            FROM interview_attempts
+            WHERE user_id = %s AND job_id = %s
+            ORDER BY attempt_no DESC
+            LIMIT %s
+            """,
+            (user_id, job_id, attempts),
+        )
+        rows = cur.fetchall()
+
+    questions: list[str] = []
+    for row in rows:
+        assessment = row["assessment_public"]
+        if isinstance(assessment, str):
+            try:
+                assessment = json.loads(assessment)
+            except ValueError:
+                continue
+        if not isinstance(assessment, dict):
+            continue
+        for section in assessment.get("sections") or []:
+            if not isinstance(section, dict):
+                continue
+            for item in section.get("items") or []:
+                if not isinstance(item, dict):
+                    continue
+                question = str(item.get("question") or "").strip()
+                if question:
+                    questions.append(question)
+                if len(questions) >= limit:
+                    return questions
+    return questions
+
+
 def next_attempt_no(conn: psycopg.Connection, user_id: UUID, job_id: int) -> int:
     with conn.cursor() as cur:
         cur.execute(

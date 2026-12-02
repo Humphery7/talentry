@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+import random
 import re
 from typing import Any
 from urllib.parse import urlparse
@@ -12,7 +13,15 @@ from uuid import UUID
 import psycopg
 from pydantic import ValidationError
 
-from schemas.interview import Assessment, compute_progress, public_assessment
+from config.settings import settings
+from schemas.interview import (
+    MAX_ITEMS_PER_SECTION,
+    MAX_SECTIONS,
+    MAX_TOTAL_ITEMS,
+    Assessment,
+    compute_progress,
+    public_assessment,
+)
 from services import interview_store
 from services.gemini import generate_json
 
@@ -21,10 +30,38 @@ logger = logging.getLogger(__name__)
 MAX_JOB_DESCRIPTION = 6_000
 MAX_CV_TEXT = 8_000
 
+MIN_SECTIONS = 3
+MIN_ITEMS_PER_SECTION = 2
+MIN_TOTAL_ITEMS = 6
+MAX_PREVIOUS_QUESTIONS = 24
+
 SYSTEM_INSTRUCTION = """You design realistic, job-specific interview preparation assessments for one candidate.
 Use only the job and candidate profile provided. Never invent candidate experience.
-Choose the sections and number of questions that actually fit this job and seniority.
+Each attempt should read like a different interviewer prepared it: vary the angle, the
+section mix, the difficulty and the wording. Choose the sections and number of questions
+that actually fit this job and seniority, but always follow the requested minimums.
 Return JSON that matches the requested schema."""
+
+# A different interviewer voice each attempt. The attempt number rotates the
+# voice so consecutive runs do not sound like the same template.
+INTERVIEWER_STYLES: tuple[tuple[str, str], ...] = (
+    ("hiring manager", "cares about ownership, judgement and how you work with a team"),
+    ("senior engineer", "probes implementation depth, debugging instincts and code quality"),
+    ("tech lead", "explores architecture, trade-offs and how you communicate decisions"),
+    ("bar raiser", "pushes on edge cases and how you reason when the answer is not obvious"),
+    ("cross-functional partner", "focuses on collaboration, product thinking and clear communication"),
+)
+
+FOCUS_ANGLES = (
+    "a realistic week in this role",
+    "the hardest parts of this job",
+    "how this team ships, reviews and debugs work",
+    "the decisions this role makes day to day",
+    "the tools and systems named in the job description",
+    "what separates a good candidate from a great one here",
+    "the trade-offs this role has to balance",
+    "the moments where this role has the most impact",
+)
 
 GENERATION_SCHEMA: dict[str, Any] = {
     "type": "object",
@@ -35,6 +72,8 @@ GENERATION_SCHEMA: dict[str, Any] = {
         "estimated_minutes": {"type": "integer"},
         "sections": {
             "type": "array",
+            "minItems": MIN_SECTIONS,
+            "maxItems": MAX_SECTIONS,
             "items": {
                 "type": "object",
                 "properties": {
@@ -60,6 +99,8 @@ GENERATION_SCHEMA: dict[str, Any] = {
                     "estimated_minutes": {"type": "integer"},
                     "items": {
                         "type": "array",
+                        "minItems": MIN_ITEMS_PER_SECTION,
+                        "maxItems": MAX_ITEMS_PER_SECTION,
                         "items": {
                             "type": "object",
                             "properties": {
@@ -239,10 +280,46 @@ def _profile_text(profile: dict[str, Any] | None) -> str:
     return "\n\n".join(parts) or "No candidate profile supplied; design for the job only."
 
 
-def build_generation_prompt(job: dict[str, Any], profile: dict[str, Any] | None) -> str:
+def _variation(attempt_no: int) -> tuple[str, str, str]:
+    style, brief = INTERVIEWER_STYLES[(max(attempt_no, 1) - 1) % len(INTERVIEWER_STYLES)]
+    angle = random.choice(FOCUS_ANGLES)
+    return style, brief, angle
+
+
+def _previous_questions_block(questions: list[str] | None) -> str:
+    if not questions:
+        return ""
+    lines = "\n".join(f"- {question[:240]}" for question in questions[:MAX_PREVIOUS_QUESTIONS])
+    return f"""
+QUESTIONS ALREADY USED IN EARLIER ATTEMPTS
+{lines}
+
+Do not repeat these or lightly reword them. Take a clearly different direction."""
+
+
+def _retry_note(error: Exception) -> str:
+    detail = " ".join(str(error).split())[:400]
+    return (
+        f"The previous response was rejected: {detail}\n"
+        f"Return {MIN_SECTIONS}-{MAX_SECTIONS} sections with "
+        f"{MIN_ITEMS_PER_SECTION}-{MAX_ITEMS_PER_SECTION} items each and at least "
+        f"{MIN_TOTAL_ITEMS} items in total. Follow the schema exactly."
+    )
+
+
+def build_generation_prompt(
+    job: dict[str, Any],
+    profile: dict[str, Any] | None,
+    *,
+    attempt_no: int = 1,
+    previous_questions: list[str] | None = None,
+    retry_note: str | None = None,
+) -> str:
     description = _strip_html(job.get("description") or "")[:MAX_JOB_DESCRIPTION]
     locations = ", ".join(_json_list(job.get("locations_json"))) or "Unspecified"
     technologies = ", ".join(_json_list(job.get("technologies_json"))) or "Unspecified"
+    style, style_brief, angle = _variation(attempt_no)
+    correction = f"\nCORRECTION\n{retry_note}\n" if retry_note else ""
 
     return f"""JOB
 Title: {job.get("title") or "Unspecified"}
@@ -259,11 +336,26 @@ Description:
 CANDIDATE PROFILE
 {_profile_text(profile)}
 
-INSTRUCTIONS
-- Choose only the sections that make sense for this job, seniority and role family.
-- Use a realistic number of items per section (1-6) and 8-30 items in total.
-- General and behavioural questions are usually useful; coding, SQL, system design and
-  role-specific sections depend on the role.
+THIS ATTEMPT
+- Attempt {attempt_no}. Treat it as a fresh interview, not a re-run of an old template.
+- The interviewer is a {style} who {style_brief}.
+- Spend this set on {angle}.
+- If this candidate has seen earlier attempts, make this one obviously different.
+{_previous_questions_block(previous_questions)}
+
+WHAT TO BUILD
+- Pick {MIN_SECTIONS}-{MAX_SECTIONS} sections that reflect a real interview loop for this
+  job. Do not force a fixed template: names, order and emphasis should change with the role.
+- Put {MIN_ITEMS_PER_SECTION}-{MAX_ITEMS_PER_SECTION} questions in each section, with at least
+  {MIN_TOTAL_ITEMS} questions in total (aim for 8-24, never more than {MAX_TOTAL_ITEMS}).
+- Vary the mix: behavioural, technical, role-specific, coding/SQL, system design,
+  debugging and scenario questions as the role justifies. Include at least one written
+  answer and one non-written activity when the role allows it.
+- Vary difficulty and length. Do not make every question "medium", and do not start every
+  question the same way.
+- Ground questions in this company, product, stack and seniority. Prefer concrete
+  situations a real interviewer would ask about over textbook definitions.
+- Ask what would actually predict success in this job. Skip filler.
 - For software engineering roles include 2-5 LeetCode problems. For data roles,
   emphasise SQL exercises. Use canonical LeetCode URLs of the form
   https://leetcode.com/problems/<slug>/.
@@ -273,7 +365,7 @@ INSTRUCTIONS
   rubric with 2-4 weighted criteria.
 - external_practice items need a resource and activity evaluation.
 - All section and item ids must be unique, lowercase letters, numbers and hyphens.
-- Return only the JSON object described by the schema."""
+- Return only the JSON object described by the schema.{correction}"""
 
 
 def _slug(value: Any, fallback: str) -> str:
@@ -369,17 +461,27 @@ def _generate_valid_assessment(
     job: dict[str, Any],
     profile: dict[str, Any] | None,
     api_key: str | None = None,
+    *,
+    attempt_no: int = 1,
+    previous_questions: list[str] | None = None,
 ) -> Assessment:
-    prompt = build_generation_prompt(job, profile)
     last_error: Exception | None = None
 
     for attempt in range(2):
+        prompt = build_generation_prompt(
+            job,
+            profile,
+            attempt_no=attempt_no,
+            previous_questions=previous_questions,
+            retry_note=_retry_note(last_error) if last_error else None,
+        )
         try:
             payload = generate_json(
                 api_key=api_key,
                 input=prompt,
                 system_instruction=SYSTEM_INSTRUCTION,
                 schema=GENERATION_SCHEMA,
+                temperature=settings.INTERVIEW_TEMPERATURE,
             )
             return Assessment.model_validate(normalize_payload(payload))
         except (ValidationError, GenerationError, json.JSONDecodeError) as exc:
@@ -414,9 +516,22 @@ def generate_assessment(
         if job is None:
             raise JobNotFound("Job not found.")
         profile = interview_store.load_profile(conn, user_id)
+        # The advisory lock keeps this number stable while the model runs.
+        attempt_no = interview_store.next_attempt_no(conn, user_id, job_id)
+        previous_questions = (
+            interview_store.recent_questions(conn, user_id, job_id)
+            if new_attempt
+            else []
+        )
         conn.commit()
 
-        assessment = _generate_valid_assessment(job, profile, api_key)
+        assessment = _generate_valid_assessment(
+            job,
+            profile,
+            api_key,
+            attempt_no=attempt_no,
+            previous_questions=previous_questions,
+        )
         internal = assessment.model_dump(mode="json")
         public = public_assessment(assessment)
         progress = compute_progress(assessment, [])
@@ -424,7 +539,6 @@ def generate_assessment(
         with conn.transaction():
             if new_attempt:
                 interview_store.supersede_active(conn, user_id, job_id)
-            attempt_no = interview_store.next_attempt_no(conn, user_id, job_id)
             attempt_id = interview_store.insert_attempt(
                 conn,
                 user_id=user_id,

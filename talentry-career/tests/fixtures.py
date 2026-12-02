@@ -42,7 +42,31 @@ def assessment_payload() -> dict[str, Any]:
                                 },
                             ],
                         },
-                    }
+                    },
+                    {
+                        "id": "s1-q2",
+                        "type": "text_response",
+                        "question": "Describe a project you owned end to end.",
+                        "topic": "ownership",
+                        "difficulty": "medium",
+                        "relevance": "high",
+                        "estimated_minutes": 5,
+                        "evaluation": {
+                            "method": "llm_rubric",
+                            "rubric": [
+                                {
+                                    "criterion": "Scope",
+                                    "weight": 1,
+                                    "description": "Explains what they owned.",
+                                },
+                                {
+                                    "criterion": "Impact",
+                                    "weight": 2,
+                                    "description": "Shows a measurable result.",
+                                },
+                            ],
+                        },
+                    },
                 ],
             },
             {
@@ -71,7 +95,26 @@ def assessment_payload() -> dict[str, Any]:
                             "correct_option_id": "a",
                             "explanation": "HAVING filters after aggregation.",
                         },
-                    }
+                    },
+                    {
+                        "id": "s2-q2",
+                        "type": "multiple_choice",
+                        "question": "Which index speeds up an equality filter?",
+                        "topic": "databases",
+                        "difficulty": "medium",
+                        "relevance": "high",
+                        "estimated_minutes": 3,
+                        "options": [
+                            {"id": "a", "text": "B-tree"},
+                            {"id": "b", "text": "GIN"},
+                            {"id": "c", "text": "BRIN"},
+                        ],
+                        "evaluation": {
+                            "method": "objective",
+                            "correct_option_id": "a",
+                            "explanation": "A B-tree index handles equality and range lookups.",
+                        },
+                    },
                 ],
             },
             {
@@ -96,7 +139,22 @@ def assessment_payload() -> dict[str, Any]:
                             "url": "https://leetcode.com/problems/two-sum/",
                         },
                         "evaluation": {"method": "activity"},
-                    }
+                    },
+                    {
+                        "id": "s3-q2",
+                        "type": "external_practice",
+                        "question": "Solve Valid Parentheses.",
+                        "topic": "stacks",
+                        "difficulty": "easy",
+                        "relevance": "medium",
+                        "estimated_minutes": 15,
+                        "resource": {
+                            "provider": "leetcode",
+                            "title": "Valid Parentheses",
+                            "url": "https://leetcode.com/problems/valid-parentheses/",
+                        },
+                        "evaluation": {"method": "activity"},
+                    },
                 ],
             },
         ],

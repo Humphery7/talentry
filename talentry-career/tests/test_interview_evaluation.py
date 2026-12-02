@@ -86,7 +86,7 @@ def test_correct_multiple_choice_is_graded(monkeypatch) -> None:
     assert result["score"] == 100
     assert result["feedback"]["correct"] is True
     assert result["feedback"]["explanation"] == "HAVING filters after aggregation."
-    assert result["progress"]["percent"] == 33
+    assert result["progress"]["percent"] == 17
     assert saved["s2-q1"]["completed"] is True
 
 
@@ -132,7 +132,7 @@ def test_external_practice_only_tracks_completion(monkeypatch) -> None:
 
     assert result["score"] is None
     assert result["completed"] is True
-    assert result["progress"]["percent"] == 33
+    assert result["progress"]["percent"] == 17
     assert result["progress"]["readiness"] is None
 
 
@@ -159,7 +159,7 @@ def test_written_answer_uses_the_rubric(monkeypatch) -> None:
     assert result["score"] == 78
     assert result["feedback"]["strengths"] == ["Clear structure"]
     assert result["completed"] is True
-    assert result["progress"]["percent"] == 33
+    assert result["progress"]["percent"] == 17
 
 
 def test_written_answer_is_saved_when_the_model_fails(monkeypatch) -> None:
@@ -181,7 +181,7 @@ def test_written_answer_is_saved_when_the_model_fails(monkeypatch) -> None:
     assert result["score"] is None
     assert result["completed"] is True
     assert "error" in result["feedback"]
-    assert result["progress"]["percent"] == 33
+    assert result["progress"]["percent"] == 17
 
 
 def test_attempt_must_belong_to_the_user(monkeypatch) -> None:

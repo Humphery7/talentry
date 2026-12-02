@@ -32,20 +32,24 @@ def generate_json(
     system_instruction: str,
     schema: dict[str, Any],
     model: str | None = None,
+    temperature: float | None = None,
 ) -> Any:
     """Ask Gemini for JSON that follows `schema` and parse it."""
     if not api_key:
         raise MissingApiKey()
-    interaction = get_client(api_key).interactions.create(
-        model=model or settings.GEMINI_MODEL,
-        input=input,
-        system_instruction=system_instruction,
-        response_format={
+    call: dict[str, Any] = {
+        "model": model or settings.GEMINI_MODEL,
+        "input": input,
+        "system_instruction": system_instruction,
+        "response_format": {
             "type": "text",
             "mime_type": "application/json",
             "schema": schema,
         },
-        response_mime_type="application/json",
-        store=False,
-    )
+        "response_mime_type": "application/json",
+        "store": False,
+    }
+    if temperature is not None:
+        call["generation_config"] = {"temperature": temperature}
+    interaction = get_client(api_key).interactions.create(**call)
     return json.loads(interaction.output_text or "")

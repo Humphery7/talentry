@@ -10,6 +10,7 @@ from services.interview_generation import (
     GenerationError,
     JobNotFound,
     _generate_valid_assessment,
+    build_generation_prompt,
     generate_assessment,
     normalize_payload,
 )
@@ -51,6 +52,26 @@ def test_normalize_makes_ids_and_types_safe() -> None:
     )
 
 
+def test_prompt_varies_by_attempt_and_carries_previous_questions() -> None:
+    job = {"title": "Backend", "description": "Build APIs"}
+    first = build_generation_prompt(job, None, attempt_no=1)
+    second = build_generation_prompt(job, None, attempt_no=2)
+
+    assert first != second
+    assert "hiring manager" in first
+    assert "senior engineer" in second
+
+    prompt = build_generation_prompt(
+        job,
+        None,
+        attempt_no=4,
+        previous_questions=["Tell me about a time you disagreed."],
+    )
+    assert "Attempt 4" in prompt
+    assert "QUESTIONS ALREADY USED IN EARLIER ATTEMPTS" in prompt
+    assert "Tell me about a time you disagreed." in prompt
+
+
 def test_generation_retries_once_then_succeeds(monkeypatch) -> None:
     calls: list[int] = []
 
@@ -86,7 +107,7 @@ def test_generate_reuses_the_latest_attempt_by_default(monkeypatch) -> None:
     generated = []
     monkeypatch.setattr(
         "services.interview_generation._generate_valid_assessment",
-        lambda job, profile, api_key: generated.append(True),
+        lambda job, profile, api_key=None, **kwargs: generated.append(True),
     )
 
     attempt_id, created = generate_assessment(
@@ -111,7 +132,7 @@ def test_first_attempt_is_created_without_superseding(monkeypatch) -> None:
     monkeypatch.setattr(interview_store, "load_profile", lambda conn, user_id: None)
     monkeypatch.setattr(
         "services.interview_generation._generate_valid_assessment",
-        lambda job, profile, api_key: assessment,
+        lambda job, profile, api_key=None, **kwargs: assessment,
     )
     superseded: list[bool] = []
     monkeypatch.setattr(
@@ -153,7 +174,10 @@ def test_new_attempt_supersedes_and_saves(monkeypatch) -> None:
     )
     monkeypatch.setattr(
         "services.interview_generation._generate_valid_assessment",
-        lambda job, profile, api_key: assessment,
+        lambda job, profile, api_key=None, **kwargs: assessment,
+    )
+    monkeypatch.setattr(
+        interview_store, "recent_questions", lambda conn, user_id, job_id: []
     )
     superseded: list[bool] = []
     monkeypatch.setattr(

@@ -18,6 +18,10 @@ class Settings(BaseSettings):
 
     app_name: str = "talentry-career 0.1v"
     GEMINI_MODEL: str = "gemini-3.5-flash-lite"
+    # Interview prep should not read like a fixed template. Higher temperature
+    # gives each attempt its own wording and question mix; the schema and the
+    # retry still keep the output valid.
+    INTERVIEW_TEMPERATURE: float = 1.15
     # Encrypts each user's own Gemini key at rest. Must match the backend's
     # AI_KEY_SECRET; changing it makes saved keys unreadable (users re-enter).
     AI_KEY_SECRET: str | None = None

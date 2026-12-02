@@ -15,9 +15,12 @@ from urllib.parse import urlparse
 from pydantic import BaseModel, Field, field_validator, model_validator
 
 MAX_SERIALIZED_BYTES = 250_000
-MAX_SECTIONS = 12
-MAX_ITEMS_PER_SECTION = 12
-MAX_TOTAL_ITEMS = 60
+MIN_SECTIONS = 3
+MAX_SECTIONS = 6
+MIN_ITEMS_PER_SECTION = 1
+MAX_ITEMS_PER_SECTION = 6
+MIN_TOTAL_ITEMS = 6
+MAX_TOTAL_ITEMS = 36
 MAX_RESPONSE_TEXT = 20_000
 
 _LEETCODE_HOSTS = {"leetcode.com", "www.leetcode.com"}
@@ -197,7 +200,7 @@ class Assessment(BaseModel):
     role_family: str = Field(min_length=1, max_length=80)
     summary: str = Field(min_length=1, max_length=1000)
     estimated_minutes: int = Field(ge=5, le=600)
-    sections: list[Section] = Field(min_length=1, max_length=MAX_SECTIONS)
+    sections: list[Section] = Field(min_length=MIN_SECTIONS, max_length=MAX_SECTIONS)
 
     @model_validator(mode="after")
     def check_ids_and_size(self) -> "Assessment":
@@ -208,6 +211,10 @@ class Assessment(BaseModel):
         item_ids = [item.id for section in self.sections for item in section.items]
         if len(set(item_ids)) != len(item_ids):
             raise ValueError("item ids must be unique across the assessment")
+        if len(item_ids) < MIN_TOTAL_ITEMS:
+            raise ValueError(
+                f"assessment must contain at least {MIN_TOTAL_ITEMS} items"
+            )
         if len(item_ids) > MAX_TOTAL_ITEMS:
             raise ValueError(
                 f"assessment may contain at most {MAX_TOTAL_ITEMS} items"

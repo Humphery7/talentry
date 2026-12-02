@@ -24,6 +24,15 @@ def test_public_assessment_hides_keys_and_rubrics() -> None:
     assert "evaluation" not in written
 
 
+def test_assessment_needs_at_least_six_items() -> None:
+    payload = fixed_payload()
+    payload["sections"][1]["items"] = payload["sections"][1]["items"][:1]
+    payload["sections"][2]["items"] = payload["sections"][2]["items"][:1]
+
+    with pytest.raises(ValidationError, match="at least 6 items"):
+        Assessment.model_validate(payload)
+
+
 def test_duplicate_item_ids_are_rejected() -> None:
     payload = fixed_payload()
     payload["sections"][1]["items"][0]["id"] = "s1-q1"
@@ -72,7 +81,7 @@ def test_progress_and_readiness() -> None:
     empty = compute_progress(assessment, [])
     assert empty["percent"] == 0
     assert empty["readiness"] is None
-    assert empty["totalItems"] == 3
+    assert empty["totalItems"] == 6
 
     partial = compute_progress(
         assessment,
@@ -81,17 +90,23 @@ def test_progress_and_readiness() -> None:
             {"item_id": "s2-q1", "completed": True, "score": 100},
         ],
     )
-    assert partial["percent"] == 67
+    assert partial["percent"] == 33
     assert partial["readiness"] is None
 
     complete = compute_progress(
         assessment,
         [
-            {"item_id": "s1-q1", "completed": True, "score": 80},
-            {"item_id": "s2-q1", "completed": True, "score": 100},
-            {"item_id": "s3-q1", "completed": True, "score": None},
+            {"item_id": item_id, "completed": True, "score": score}
+            for item_id, score in [
+                ("s1-q1", 80),
+                ("s1-q2", 90),
+                ("s2-q1", 100),
+                ("s2-q2", 100),
+                ("s3-q1", None),
+                ("s3-q2", None),
+            ]
         ],
     )
     assert complete["percent"] == 100
-    assert complete["readiness"] == 90
+    assert complete["readiness"] == 92
     assert complete["sections"][2]["percent"] == 100
