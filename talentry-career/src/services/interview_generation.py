@@ -282,6 +282,12 @@ def _assessment_title(job: dict[str, Any]) -> str:
     return title[:160]
 
 
+def _target_items(attempt_no: int) -> int:
+    """A realistic count that shifts between attempts instead of anchoring on 6."""
+    options = (9, 10, 12, 14, 16, 18)
+    return options[(max(attempt_no, 1) - 1) % len(options)]
+
+
 def _variation(attempt_no: int) -> tuple[str, str, str]:
     style, brief = INTERVIEWER_STYLES[(max(attempt_no, 1) - 1) % len(INTERVIEWER_STYLES)]
     angle = random.choice(FOCUS_ANGLES)
@@ -304,8 +310,9 @@ def _retry_note(error: Exception) -> str:
     return (
         f"The previous response was rejected: {detail}\n"
         f"Return {MIN_SECTIONS}-{MAX_SECTIONS} sections with "
-        f"{MIN_ITEMS_PER_SECTION}-{MAX_ITEMS_PER_SECTION} items each and at least "
-        f"{MIN_TOTAL_ITEMS} items in total. Follow the schema exactly."
+        f"{MIN_ITEMS_PER_SECTION}-{MAX_ITEMS_PER_SECTION} items each, at least "
+        f"{MIN_TOTAL_ITEMS} items in total, and aim for the target stated above. "
+        "Follow the schema exactly."
     )
 
 
@@ -321,6 +328,7 @@ def build_generation_prompt(
     locations = ", ".join(_json_list(job.get("locations_json"))) or "Unspecified"
     technologies = ", ".join(_json_list(job.get("technologies_json"))) or "Unspecified"
     style, style_brief, angle = _variation(attempt_no)
+    target_items = _target_items(attempt_no)
     correction = f"\nCORRECTION\n{retry_note}\n" if retry_note else ""
 
     return f"""JOB
@@ -348,10 +356,10 @@ THIS ATTEMPT
 WHAT TO BUILD
 - Pick {MIN_SECTIONS}-{MAX_SECTIONS} sections that reflect a real interview loop for this
   job. Do not force a fixed template: names, order and emphasis should change with the role.
-- Put {MIN_ITEMS_PER_SECTION}-{MAX_ITEMS_PER_SECTION} questions in each section, with at least
-  {MIN_TOTAL_ITEMS} questions in total (aim for 8-24, never more than {MAX_TOTAL_ITEMS}).
-- Before returning, count the items. If there are fewer than {MIN_TOTAL_ITEMS}, add more
-  questions before you answer.
+- This attempt should have about {target_items} questions in total. Treat {target_items} as
+  the target, not a maximum; {MIN_TOTAL_ITEMS} is the absolute floor.
+- Spread those questions over the sections without padding: most sections get
+  {MIN_ITEMS_PER_SECTION}-{MAX_ITEMS_PER_SECTION} questions.
 - Vary the mix: behavioural, technical, role-specific, coding/SQL, system design,
   debugging and scenario questions as the role justifies. Include at least one written
   answer and one non-written activity when the role allows it.

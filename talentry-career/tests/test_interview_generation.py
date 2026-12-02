@@ -11,6 +11,7 @@ from services.interview_generation import (
     GenerationError,
     JobNotFound,
     _generate_valid_assessment,
+    _target_items,
     build_generation_prompt,
     generate_assessment,
     normalize_payload,
@@ -83,6 +84,17 @@ def test_prompt_varies_by_attempt_and_carries_previous_questions() -> None:
     assert "Attempt 4" in prompt
     assert "QUESTIONS ALREADY USED IN EARLIER ATTEMPTS" in prompt
     assert "Tell me about a time you disagreed." in prompt
+
+
+def test_prompt_asks_for_a_varying_target_not_just_the_minimum() -> None:
+    job = {"title": "Backend", "description": "Build APIs"}
+    first = build_generation_prompt(job, None, attempt_no=1)
+    second = build_generation_prompt(job, None, attempt_no=2)
+
+    assert _target_items(1) == 9
+    assert _target_items(2) == 10
+    assert "about 9 questions" in first
+    assert "about 10 questions" in second
 
 
 def test_generation_schema_does_not_ask_for_a_title() -> None:
