@@ -6,6 +6,8 @@ the trusted `user_id`; this service should only be reachable from the backend.
 
 from __future__ import annotations
 
+import logging
+
 from fastapi import APIRouter, HTTPException
 
 from db.connect import ConnectionDep
@@ -29,6 +31,7 @@ from services.interview_generation import (
 )
 
 router = APIRouter(prefix="/interview", tags=["interview"])
+logger = logging.getLogger(__name__)
 
 
 @router.post("/generate", response_model=GenerateResult)
@@ -48,6 +51,14 @@ def generate(body: GenerateRequest, conn: ConnectionDep) -> GenerateResult:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except GenerationError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
+    except Exception as exc:
+        # Anything else (for example a rejected Gemini schema) is a provider
+        # failure. Return a clean message instead of an opaque 500 page.
+        logger.exception("Interview generation failed")
+        raise HTTPException(
+            status_code=502,
+            detail="Interview generation failed. Please try again.",
+        ) from exc
 
     return GenerateResult(attempt_id=attempt_id, created=created)
 

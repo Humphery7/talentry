@@ -72,8 +72,6 @@ GENERATION_SCHEMA: dict[str, Any] = {
         "estimated_minutes": {"type": "integer"},
         "sections": {
             "type": "array",
-            "minItems": MIN_SECTIONS,
-            "maxItems": MAX_SECTIONS,
             "items": {
                 "type": "object",
                 "properties": {
@@ -99,8 +97,6 @@ GENERATION_SCHEMA: dict[str, Any] = {
                     "estimated_minutes": {"type": "integer"},
                     "items": {
                         "type": "array",
-                        "minItems": MIN_ITEMS_PER_SECTION,
-                        "maxItems": MAX_ITEMS_PER_SECTION,
                         "items": {
                             "type": "object",
                             "properties": {

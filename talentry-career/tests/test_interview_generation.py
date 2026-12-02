@@ -7,6 +7,7 @@ from fixtures import fixed_payload
 from schemas.interview import Assessment
 from services import interview_store
 from services.interview_generation import (
+    GENERATION_SCHEMA,
     GenerationError,
     JobNotFound,
     _generate_valid_assessment,
@@ -14,6 +15,18 @@ from services.interview_generation import (
     generate_assessment,
     normalize_payload,
 )
+
+
+def test_generation_schema_has_no_nested_array_bounds() -> None:
+    # Gemini rejects schemas whose array length limits blow up the constraint
+    # state space. The minimum is enforced by the prompt and Pydantic instead.
+    sections = GENERATION_SCHEMA["properties"]["sections"]
+    assert "minItems" not in sections
+    assert "maxItems" not in sections
+
+    items = sections["items"]["properties"]["items"]
+    assert "minItems" not in items
+    assert "maxItems" not in items
 
 
 class FakeConn:
