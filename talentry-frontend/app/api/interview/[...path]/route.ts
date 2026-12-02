@@ -25,7 +25,9 @@ async function forward(req: Request, { params }: Context) {
   })
 
   const data = await r.text()
-  return new NextResponse(data, {
+  // 204/205/304 must have a null body; an empty string still throws.
+  const nullBody = r.status === 204 || r.status === 205 || r.status === 304
+  return new NextResponse(nullBody ? null : data, {
     status: r.status,
     headers: {
       'Content-Type': r.headers.get('content-type') ?? 'application/json',

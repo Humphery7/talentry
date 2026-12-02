@@ -159,6 +159,12 @@ export default function InterviewPrep() {
       await deleteInterview(attempt.id)
       router.push(`/jobs/${attempt.jobId}`)
     } catch (err) {
+      // A 404 means the attempt is already gone (for example after a retry),
+      // which is the outcome we wanted, so leave the page the same way.
+      if (err instanceof ApiError && err.status === 404) {
+        router.push(`/jobs/${attempt.jobId}`)
+        return
+      }
       setKeyNeeded(needsKey(err))
       setError(message(err))
       setConfirmDelete(false)
