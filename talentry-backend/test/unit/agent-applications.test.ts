@@ -145,7 +145,7 @@ describe('agent applications service', () => {
   });
 
   it('returns an empty list when the agent tables have not been created', async () => {
-    query.mockRejectedValueOnce(
+    query.mockRejectedValue(
       Object.assign(new Error('missing'), { code: '42P01' }),
     );
 

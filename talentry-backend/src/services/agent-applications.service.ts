@@ -312,13 +312,13 @@ export async function list(userId: string) {
     const submittedTotal = rows.length
       ? Number(rows[0].submittedTotal ?? 0)
       : 0;
-    return {
-      items: rows.map(({ rn: _rn, submittedTotal: _total, ...row }) => ({
-        ...row,
-        jobId: Number(row.jobId),
-      })),
-      submittedTotal,
-    };
+    const items = rows.map(({ rn: _rn, submittedTotal: _total, ...row }) => ({
+      ...row,
+      jobId: Number(row.jobId),
+    }));
+    // Always the object shape: the frontend accepts it, and keeping the
+    // response stable means a frontend/backend deploy order cannot break it.
+    return { items, submittedTotal };
   } catch (err) {
     if (isMissingTable(err)) return { items: [], submittedTotal: 0 };
     throw err;

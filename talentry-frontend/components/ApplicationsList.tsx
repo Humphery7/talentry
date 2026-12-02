@@ -2,7 +2,7 @@
 import Link from 'next/link'
 import { useCallback, useEffect, useState } from 'react'
 import { loadSession } from '@/lib/auth'
-import { ApiError, call, STATUS_TEXT, type ApplicationList, type Row, type Status } from '@/lib/applications'
+import { ApiError, call, normalizeApplicationList, STATUS_TEXT, type ApplicationList, type Row, type Status } from '@/lib/applications'
 
 const GROUPS: [string, Status[]][] = [
   ['Needs your attention', ['needs_input', 'pending_approval', 'awaiting_code', 'unconfirmed']],
@@ -19,7 +19,7 @@ export default function ApplicationsList() {
 
   const load = useCallback(async () => {
     if (!loadSession()) { setAuthed(false); return }
-    try { setData(await call<ApplicationList>('')) } catch { /* keep the last list */ }
+    try { setData(normalizeApplicationList(await call<ApplicationList | Row[]>(''))) } catch { /* keep the last list */ }
   }, [])
 
   useEffect(() => {
@@ -78,7 +78,7 @@ export default function ApplicationsList() {
                   </span>
                   <span style={{ textAlign: 'right' }}>
                     <span className="chip">
-                      {STATUS_TEXT[row.status][0]}
+                      {STATUS_TEXT[row.status]?.[0] ?? row.status}
                       {row.status === 'needs_input' && row.attentionCount ? ` · ${row.attentionCount}` : ''}
                     </span>
                     {row.error && <div className="m" style={{ marginTop: 6, maxWidth: 320 }}>{row.error}</div>}

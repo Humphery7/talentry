@@ -117,6 +117,20 @@ export interface ApplicationList {
   submittedTotal: number
 }
 
+/** Accept either the current object shape or the older bare array. */
+export function normalizeApplicationList(
+  result: ApplicationList | Row[] | null | undefined,
+): ApplicationList {
+  if (Array.isArray(result)) {
+    return {
+      items: result,
+      submittedTotal: result.filter(row => row.status === 'submitted').length,
+    }
+  }
+  if (result && Array.isArray(result.items)) return result
+  return { items: [], submittedTotal: 0 }
+}
+
 export interface SubmittedPage {
   items: Row[]
   nextCursor: string | null

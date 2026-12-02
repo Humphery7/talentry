@@ -56,7 +56,7 @@ export default function SubmittedApplications() {
                 <span className="m">{row.company ?? ''}</span>
               </span>
               <span style={{ textAlign: 'right' }}>
-                <span className="chip">{STATUS_TEXT[row.status][0]}</span>
+                <span className="chip">{STATUS_TEXT[row.status]?.[0] ?? row.status}</span>
                 <div className="m" style={{ marginTop: 6 }}>
                   {new Date(row.submittedAt ?? row.updatedAt).toLocaleDateString()}
                 </div>
