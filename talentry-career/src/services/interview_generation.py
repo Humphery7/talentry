@@ -33,14 +33,15 @@ MAX_CV_TEXT = 8_000
 MIN_SECTIONS = 3
 MIN_ITEMS_PER_SECTION = 2
 MIN_TOTAL_ITEMS = 6
+MAX_PROMPT_ITEMS = 18
 MAX_PREVIOUS_QUESTIONS = 24
 
 SYSTEM_INSTRUCTION = """You design realistic, job-specific interview preparation assessments for one candidate.
 Use only the job and candidate profile provided. Never invent candidate experience.
 Each attempt should read like a different interviewer prepared it: vary the angle, the
 section mix, the difficulty and the wording. Choose the sections and number of questions
-that actually fit this job and seniority. Never return fewer than six questions in total.
-Return JSON that matches the requested schema."""
+that actually fit this job and seniority: between 6 and 18 questions in total, never fewer
+than 6, and vary the count between attempts. Return JSON that matches the requested schema."""
 
 # A different interviewer voice each attempt. The attempt number rotates the
 # voice so consecutive runs do not sound like the same template.
@@ -282,12 +283,6 @@ def _assessment_title(job: dict[str, Any]) -> str:
     return title[:160]
 
 
-def _target_items(attempt_no: int) -> int:
-    """A realistic count that shifts between attempts instead of anchoring on 6."""
-    options = (9, 10, 12, 14, 16, 18)
-    return options[(max(attempt_no, 1) - 1) % len(options)]
-
-
 def _variation(attempt_no: int) -> tuple[str, str, str]:
     style, brief = INTERVIEWER_STYLES[(max(attempt_no, 1) - 1) % len(INTERVIEWER_STYLES)]
     angle = random.choice(FOCUS_ANGLES)
@@ -310,9 +305,8 @@ def _retry_note(error: Exception) -> str:
     return (
         f"The previous response was rejected: {detail}\n"
         f"Return {MIN_SECTIONS}-{MAX_SECTIONS} sections with "
-        f"{MIN_ITEMS_PER_SECTION}-{MAX_ITEMS_PER_SECTION} items each, at least "
-        f"{MIN_TOTAL_ITEMS} items in total, and aim for the target stated above. "
-        "Follow the schema exactly."
+        f"{MIN_ITEMS_PER_SECTION}-{MAX_ITEMS_PER_SECTION} items each and "
+        f"{MIN_TOTAL_ITEMS}-{MAX_PROMPT_ITEMS} items in total. Follow the schema exactly."
     )
 
 
@@ -328,7 +322,6 @@ def build_generation_prompt(
     locations = ", ".join(_json_list(job.get("locations_json"))) or "Unspecified"
     technologies = ", ".join(_json_list(job.get("technologies_json"))) or "Unspecified"
     style, style_brief, angle = _variation(attempt_no)
-    target_items = _target_items(attempt_no)
     correction = f"\nCORRECTION\n{retry_note}\n" if retry_note else ""
 
     return f"""JOB
@@ -356,9 +349,11 @@ THIS ATTEMPT
 WHAT TO BUILD
 - Pick {MIN_SECTIONS}-{MAX_SECTIONS} sections that reflect a real interview loop for this
   job. Do not force a fixed template: names, order and emphasis should change with the role.
-- This attempt should have about {target_items} questions in total. Treat {target_items} as
-  the target, not a maximum; {MIN_TOTAL_ITEMS} is the absolute floor.
-- Spread those questions over the sections without padding: most sections get
+- Choose how many questions this attempt needs. Use anything from {MIN_TOTAL_ITEMS} to
+  {MAX_PROMPT_ITEMS} in total; pick the number that best fits this job, seniority and the
+  sections you chose. Do not default to the minimum, and do not pad to the maximum.
+  Consecutive attempts should not settle on the same count.
+- Spread those questions over the sections sensibly: most sections get
   {MIN_ITEMS_PER_SECTION}-{MAX_ITEMS_PER_SECTION} questions.
 - Vary the mix: behavioural, technical, role-specific, coding/SQL, system design,
   debugging and scenario questions as the role justifies. Include at least one written
