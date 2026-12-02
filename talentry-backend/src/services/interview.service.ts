@@ -272,6 +272,26 @@ export async function submitResponse(
   });
 }
 
+export async function deleteAttempt(
+  userId: string,
+  attemptId: string,
+): Promise<void> {
+  let rowCount: number | null;
+  try {
+    ({ rowCount } = await pool.query(
+      'DELETE FROM interview_attempts WHERE id = $1 AND user_id = $2',
+      [attemptId, userId],
+    ));
+  } catch (err) {
+    if (isMissingTable(err)) {
+      throw new HttpError(404, 'Interview attempt not found.');
+    }
+    throw err;
+  }
+  // Responses are removed by the ON DELETE CASCADE on interview_responses.
+  if (!rowCount) throw new HttpError(404, 'Interview attempt not found.');
+}
+
 export async function getFeedback(userId: string, attemptId: string) {
   const row = await loadAttemptRow(attemptId, userId);
   if (!row) throw new HttpError(404, 'Interview attempt not found.');

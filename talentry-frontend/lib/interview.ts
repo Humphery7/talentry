@@ -138,6 +138,10 @@ export function getInterview(attemptId: string) {
   return request<InterviewAttempt>(`/api/interview/attempts/${attemptId}`)
 }
 
+export function deleteInterview(attemptId: string) {
+  return request<void>(`/api/interview/attempts/${attemptId}`, 'DELETE')
+}
+
 export function submitInterviewAnswer(
   attemptId: string,
   itemId: string,

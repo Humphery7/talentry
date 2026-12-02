@@ -12,6 +12,7 @@ const { query } = vi.hoisted(() => ({ query: vi.fn() }));
 vi.mock('../../src/db/pool.js', () => ({ pool: { query } }));
 
 import {
+  deleteAttempt,
   getAttempt,
   listAttempts,
   submitResponse,
@@ -154,6 +155,36 @@ describe('interview service reads', () => {
 
     query.mockRejectedValueOnce({ code: '42P01' });
     await expect(getAttempt('user-1', 'attempt-1')).rejects.toMatchObject({
+      status: 404,
+    });
+  });
+});
+
+describe('deleting an attempt', () => {
+  beforeEach(() => {
+    query.mockReset();
+  });
+
+  it('deletes only the signed-in user\u2019s attempt', async () => {
+    query.mockResolvedValueOnce({ rowCount: 1 });
+
+    await deleteAttempt('user-1', 'attempt-1');
+
+    const [sql, params] = query.mock.calls[0] as [string, unknown[]];
+    expect(sql).toContain('DELETE FROM interview_attempts');
+    expect(params).toEqual(['attempt-1', 'user-1']);
+  });
+
+  it('reports a missing attempt as 404', async () => {
+    query.mockResolvedValueOnce({ rowCount: 0 });
+    await expect(deleteAttempt('user-1', 'attempt-1')).rejects.toMatchObject({
+      status: 404,
+    });
+  });
+
+  it('reports missing tables as 404', async () => {
+    query.mockRejectedValueOnce({ code: '42P01' });
+    await expect(deleteAttempt('user-1', 'attempt-1')).rejects.toMatchObject({
       status: 404,
     });
   });

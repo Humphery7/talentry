@@ -34,7 +34,7 @@ CREATE TABLE IF NOT EXISTS recommendation_filters (
 """
 
 # Interview prep. The Express backend creates the same tables so it can read
-# them; both use IF NOT EXISTS and this service is the writer.
+# and delete attempts; both use IF NOT EXISTS and this service is the writer.
 CREATE_INTERVIEW_ATTEMPTS = """
 CREATE TABLE IF NOT EXISTS interview_attempts (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),

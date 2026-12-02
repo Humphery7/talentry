@@ -125,8 +125,8 @@ export async function runMigrations() {
     );
   `);
 
-  // Interview prep is written by talentry-career, but the API reads it here.
-  // Keep this in sync with talentry-career/src/db/schema.py.
+  // Interview prep is written by talentry-career; the API reads it and deletes
+  // attempts from here. Keep this in sync with talentry-career/src/db/schema.py.
   await pool.query(`
     CREATE TABLE IF NOT EXISTS interview_attempts (
       id UUID PRIMARY KEY DEFAULT gen_random_uuid(),

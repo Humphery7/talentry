@@ -50,6 +50,16 @@ interviewRoutes.get(
   },
 );
 
+interviewRoutes.delete(
+  '/attempts/:id',
+  requireAuth,
+  async (req: Request, res: Response) => {
+    const attemptId = parseAttemptId(String(req.params.id));
+    await interviewService.deleteAttempt(req.user!.id, attemptId);
+    res.status(204).end();
+  },
+);
+
 interviewRoutes.put(
   '/attempts/:id/responses/:itemId',
   requireAuth,

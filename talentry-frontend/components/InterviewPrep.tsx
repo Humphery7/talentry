@@ -1,7 +1,7 @@
 'use client'
 
 import Link from 'next/link'
-import { useSearchParams } from 'next/navigation'
+import { useRouter, useSearchParams } from 'next/navigation'
 import { useCallback, useEffect, useState } from 'react'
 import { loadSession } from '@/lib/auth'
 import { ApiError } from '@/lib/http'
@@ -13,6 +13,7 @@ import {
   type InterviewAttempt,
   type InterviewItem,
   type InterviewSummary,
+  deleteInterview,
   getInterview,
   listInterviews,
   startInterview,
@@ -61,6 +62,7 @@ function applyAnswer(
 
 export default function InterviewPrep() {
   const params = useSearchParams()
+  const router = useRouter()
   const jobId = Number(params.get('jobId') ?? 0)
   const [loggedIn, setLoggedIn] = useState<boolean | null>(null)
   const [attempt, setAttempt] = useState<InterviewAttempt | null>(null)
@@ -70,6 +72,8 @@ export default function InterviewPrep() {
   const [error, setError] = useState('')
   const [keyNeeded, setKeyNeeded] = useState(false)
   const [busyItem, setBusyItem] = useState<string | null>(null)
+  const [confirmDelete, setConfirmDelete] = useState(false)
+  const [deleting, setDeleting] = useState(false)
 
   useEffect(() => {
     setLoggedIn(Boolean(loadSession()))
@@ -107,6 +111,11 @@ export default function InterviewPrep() {
     void load()
   }, [load])
 
+  // Never carry a confirmation over to a different attempt.
+  useEffect(() => {
+    setConfirmDelete(false)
+  }, [attempt?.id])
+
   async function refreshList() {
     if (jobId > 0) setAttempts((await listInterviews(jobId)).data)
   }
@@ -138,6 +147,22 @@ export default function InterviewPrep() {
       setError(message(err))
     } finally {
       setLoading(false)
+    }
+  }
+
+  async function removeAttempt() {
+    if (!attempt || deleting) return
+    setError('')
+    setKeyNeeded(false)
+    setDeleting(true)
+    try {
+      await deleteInterview(attempt.id)
+      router.push(`/jobs/${attempt.jobId}`)
+    } catch (err) {
+      setKeyNeeded(needsKey(err))
+      setError(message(err))
+      setConfirmDelete(false)
+      setDeleting(false)
     }
   }
 
@@ -265,6 +290,42 @@ export default function InterviewPrep() {
         </div>
         {error && keyNeeded ? <KeyNotice message={error} /> : null}
         {error && !keyNeeded ? <p className="iv-error">{error}</p> : null}
+
+        <div className="iv-danger">
+          {confirmDelete ? (
+            <div className="iv-confirm" role="alertdialog" aria-label="Confirm deleting this attempt">
+              <p>
+                Delete <b>attempt {attempt.attemptNo}</b>? Its questions, answers
+                and scores are removed for good. This cannot be undone.
+              </p>
+              <div className="iv-confirm-actions">
+                <button
+                  className="btn iv-cancel"
+                  onClick={() => setConfirmDelete(false)}
+                  disabled={deleting}
+                >
+                  Keep attempt
+                </button>
+                <button
+                  className="btn iv-delete"
+                  onClick={() => void removeAttempt()}
+                  disabled={deleting}
+                >
+                  {deleting ? 'Deleting…' : 'Yes, delete attempt'}
+                </button>
+              </div>
+            </div>
+          ) : (
+            <button
+              type="button"
+              className="iv-delete-link"
+              onClick={() => setConfirmDelete(true)}
+              disabled={deleting || generating}
+            >
+              Delete this attempt
+            </button>
+          )}
+        </div>
       </section>
 
       {attempt.assessment.sections.map(section => {

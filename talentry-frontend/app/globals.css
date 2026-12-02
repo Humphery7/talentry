@@ -260,6 +260,16 @@ body{background:linear-gradient(var(--pg1),var(--pg2)) fixed;transition:backgrou
 .iv-feedback ul{margin:0;padding-left:18px;color:var(--mute);font-size:13px}
 .iv-score{font-size:13px;font-weight:600;background:var(--field);border-radius:99px;padding:8px 14px;flex:none}
 .iv-error{color:#dc2626;font-size:13px;margin-top:12px}
+.iv-danger{margin-top:22px;padding-top:16px;border-top:1px solid var(--line);display:flex;justify-content:flex-end}
+.iv-delete-link{padding:4px 0;color:var(--mute);font-size:12px;text-decoration:underline;text-underline-offset:3px}
+.iv-delete-link:hover{color:#dc2626}
+.iv-delete-link:disabled{opacity:.4;cursor:not-allowed}
+.iv-confirm{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:14px;width:100%;padding:14px 16px;border-radius:14px;border:1px solid color-mix(in srgb,#dc2626 32%,transparent);background:color-mix(in srgb,#dc2626 7%,transparent)}
+.iv-confirm p{margin:0;font-size:13px;max-width:540px}
+.iv-confirm-actions{display:flex;gap:10px;flex-wrap:wrap}
+.iv-confirm .btn{width:auto;height:42px;padding:0 18px;font-size:13px}
+.iv-cancel{background:var(--field);color:var(--ink)}
+.iv-delete{background:#dc2626;color:#fff}
 @media(max-width:700px){.iv-actions{flex-direction:column;align-items:stretch}.iv-select{min-width:0}.iv-new{width:100%}}
 
 /* ── Company-grouped job listing ───────────────────────
