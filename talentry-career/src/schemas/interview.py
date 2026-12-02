@@ -196,7 +196,9 @@ class Section(BaseModel):
 
 
 class Assessment(BaseModel):
-    title: str = Field(min_length=1, max_length=160)
+    # The title is built from the job, not generated, but keep a default so the
+    # stored/internal model stays valid if it is ever missing.
+    title: str = Field(default="Interview Prep", min_length=1, max_length=160)
     role_family: str = Field(min_length=1, max_length=80)
     summary: str = Field(min_length=1, max_length=1000)
     estimated_minutes: int = Field(ge=5, le=600)

@@ -66,7 +66,6 @@ FOCUS_ANGLES = (
 GENERATION_SCHEMA: dict[str, Any] = {
     "type": "object",
     "properties": {
-        "title": {"type": "string"},
         "role_family": {"type": "string"},
         "summary": {"type": "string"},
         "estimated_minutes": {"type": "integer"},
@@ -207,7 +206,6 @@ GENERATION_SCHEMA: dict[str, Any] = {
         },
     },
     "required": [
-        "title",
         "role_family",
         "summary",
         "estimated_minutes",
@@ -274,6 +272,14 @@ def _profile_text(profile: dict[str, Any] | None) -> str:
     if cv_text:
         parts.append(f"CV:\n{cv_text[:MAX_CV_TEXT]}")
     return "\n\n".join(parts) or "No candidate profile supplied; design for the job only."
+
+
+def _assessment_title(job: dict[str, Any]) -> str:
+    """A stable heading; the model does not need to spend tokens on it."""
+    role = str(job.get("title") or "Role").strip() or "Role"
+    company = str(job.get("company_name") or "").strip()
+    title = f"{role} Interview Prep — {company}" if company else f"{role} Interview Prep"
+    return title[:160]
 
 
 def _variation(attempt_no: int) -> tuple[str, str, str]:
@@ -481,7 +487,9 @@ def _generate_valid_assessment(
                 schema=GENERATION_SCHEMA,
                 temperature=settings.INTERVIEW_TEMPERATURE,
             )
-            return Assessment.model_validate(normalize_payload(payload))
+            assessment = Assessment.model_validate(normalize_payload(payload))
+            assessment.title = _assessment_title(job)
+            return assessment
         except (ValidationError, GenerationError, json.JSONDecodeError) as exc:
             last_error = exc
             logger.warning("Interview assessment attempt %s was invalid: %s", attempt + 1, exc)

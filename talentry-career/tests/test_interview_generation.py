@@ -85,6 +85,24 @@ def test_prompt_varies_by_attempt_and_carries_previous_questions() -> None:
     assert "Tell me about a time you disagreed." in prompt
 
 
+def test_generation_schema_does_not_ask_for_a_title() -> None:
+    assert "title" not in GENERATION_SCHEMA["properties"]
+    assert "title" not in GENERATION_SCHEMA["required"]
+
+
+def test_title_is_built_from_the_job(monkeypatch) -> None:
+    monkeypatch.setattr(
+        "services.interview_generation.generate_json",
+        lambda **kwargs: fixed_payload(),
+    )
+
+    assessment = _generate_valid_assessment(
+        {"title": "Machine Learning Engineer", "company_name": "Sia"}, None
+    )
+
+    assert assessment.title == "Machine Learning Engineer Interview Prep — Sia"
+
+
 def test_generation_retries_once_then_succeeds(monkeypatch) -> None:
     calls: list[int] = []
 
@@ -96,7 +114,7 @@ def test_generation_retries_once_then_succeeds(monkeypatch) -> None:
 
     assessment = _generate_valid_assessment({"title": "Backend"}, None)
 
-    assert assessment.title == "Backend Engineer Interview Prep"
+    assert assessment.title == "Backend Interview Prep"
     assert len(calls) == 2
 
 
