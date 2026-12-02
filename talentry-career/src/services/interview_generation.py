@@ -39,7 +39,7 @@ SYSTEM_INSTRUCTION = """You design realistic, job-specific interview preparation
 Use only the job and candidate profile provided. Never invent candidate experience.
 Each attempt should read like a different interviewer prepared it: vary the angle, the
 section mix, the difficulty and the wording. Choose the sections and number of questions
-that actually fit this job and seniority, but always follow the requested minimums.
+that actually fit this job and seniority. Never return fewer than six questions in total.
 Return JSON that matches the requested schema."""
 
 # A different interviewer voice each attempt. The attempt number rotates the
@@ -344,6 +344,8 @@ WHAT TO BUILD
   job. Do not force a fixed template: names, order and emphasis should change with the role.
 - Put {MIN_ITEMS_PER_SECTION}-{MAX_ITEMS_PER_SECTION} questions in each section, with at least
   {MIN_TOTAL_ITEMS} questions in total (aim for 8-24, never more than {MAX_TOTAL_ITEMS}).
+- Before returning, count the items. If there are fewer than {MIN_TOTAL_ITEMS}, add more
+  questions before you answer.
 - Vary the mix: behavioural, technical, role-specific, coding/SQL, system design,
   debugging and scenario questions as the role justifies. Include at least one written
   answer and one non-written activity when the role allows it.

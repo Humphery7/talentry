@@ -55,10 +55,14 @@ def generate(body: GenerateRequest, conn: ConnectionDep) -> GenerateResult:
         # Anything else (for example a rejected Gemini schema) is a provider
         # failure. Return a clean message instead of an opaque 500 page.
         logger.exception("Interview generation failed")
-        raise HTTPException(
-            status_code=502,
-            detail="Interview generation failed. Please try again.",
-        ) from exc
+        status = getattr(exc, "status_code", None)
+        if status == 429:
+            detail = "Gemini rate limit reached. Please wait a minute and try again."
+        elif status in (500, 502, 503, 504):
+            detail = "Gemini is under heavy demand right now. Please try again in a minute."
+        else:
+            detail = "Interview generation failed. Please try again."
+        raise HTTPException(status_code=502, detail=detail) from exc
 
     return GenerateResult(attempt_id=attempt_id, created=created)
 
