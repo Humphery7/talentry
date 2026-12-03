@@ -56,7 +56,7 @@ def test_prompt_asks_for_ten_when_ten_realistic_matches_exist():
 
     assert "realistic next step" in prompt
     assert "pass the discipline and level checks" in prompt
-    assert "Never pad" in prompt
+    assert "Never include a job that fails" in prompt
 
 
 class _Interaction:
@@ -97,6 +97,23 @@ def test_rank_candidates_falls_back_when_the_first_model_is_overloaded(monkeypat
     assert ranked is not None
     assert ranked[0]["job"]["id"] == 1
     assert client.interactions.models == ["first-model", "second-model"]
+
+
+class _EmptyClient:
+    def __init__(self) -> None:
+        self.interactions = self
+
+    def create(self, **_kwargs):
+        return _Interaction('{"recommendations":[]}')
+
+
+def test_rank_candidates_treats_an_empty_list_as_a_failure(monkeypatch):
+    monkeypatch.setattr(ranking, "get_client", lambda _key: _EmptyClient())
+
+    assert (
+        ranking.rank_candidates("Profile", [_candidate(1)], api_key="key")
+        is None
+    )
 
 
 def test_prompt_mentions_previously_shown_roles_only_when_they_are_back_in_the_pool():

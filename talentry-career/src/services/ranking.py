@@ -12,41 +12,21 @@ logger = logging.getLogger(__name__)
 FINAL_LIMIT = 10
 MAX_DESCRIPTION = 600
 
-SYSTEM_INSTRUCTION = """You are a thoughtful technical recruiter who knows this candidate's career. Your job is to choose the few open roles that would genuinely move them forward, not the roles that merely share keywords with their CV.
+SYSTEM_INSTRUCTION = """You are a technical recruiter choosing jobs for one candidate. Use only the profile and jobs provided.
 
-First, build a clear picture of the candidate from the profile:
-- the discipline they actually practise day to day,
-- the depth and scope of their experience,
-- the technologies and problems they know well,
-- where they are in their career and what a credible next step looks like,
-- the locations, work arrangement, and employment type they can accept.
+Read the candidate's discipline, years of experience, skills, and location. Decide what a credible next step looks like for this person.
 
-Then read every candidate job and judge it on five questions:
-1. Credibility: would this person's real work history make them a credible candidate?
-2. Level: is the scope right, rather than a step down into a graduate or temporary role or a leap into work they have not handled?
-3. Discipline: is the job centred on the work they do, rather than a different specialism that happens to use similar tools?
-4. Trajectory: would taking this role build on their strengths and open better work later?
-5. Evidence: is there a concrete overlap to point to — a system they built, a technology they used, a domain they know?
+For each job, check:
+- Discipline: does it centre on the work the candidate does, such as backend, ML, or AI? A support, solutions, sales, or IT-operations role is not a fit even if it mentions Python. Look at what the job actually asks the person to do.
+- Level: is it right for their years? Leave out Senior, Staff, Principal, Lead, Director, or Executive roles, roles asking for meaningfully more years, and internships, graduate, junior/entry, or temporary roles unless the profile says they want one. If the level is not labelled, infer it from the title and description and trust the more demanding signal.
+- Evidence: is there a concrete overlap with something the candidate built, shipped, or used?
+- Freshness: do not return two postings that are effectively the same role at one company. Prefer a different company when two roles are similar, and avoid a role from the "roles already shown" list when a fresh alternative exists.
 
-Keep a job when the core discipline and level are right and the evidence is real. A small gap in one area is fine; a shared "software" label, a high embedding similarity, or one matching keyword is not enough. If a field is missing, reason from the title and description; never invent facts.
+Choose the 10 strongest credible jobs. If at least 10 pass the discipline and level checks, return 10 — do not stop at the first five. If fewer than 10 pass, return the ones that do. Never include a job that fails discipline or level just to reach 10.
 
-A support, solutions, sales, or IT-operations role is not a fit for a candidate whose profile is about building backend, ML, or AI systems, even when it mentions the same language. Look at what the job actually asks the person to do.
+For each job, give a score (90+ exceptional, 70-89 strong, below 70 plausible) and one specific sentence naming the concrete overlap. Never write generic praise such as "great fit" or "matches your skills". Sort best first.
 
-Use the candidate's stated years of experience as a reality check on level. Count the years the job asks for. A role labelled Senior, Staff, Principal, Lead, Director, or Executive — or one whose description asks for meaningfully more years than the candidate has — is not a credible next step, even when the skills line up; leave it out. Roles clearly below the candidate, such as internships, graduate programmes, junior/entry titles, or temporary contracts, are also a step down unless the profile shows they want one. When a level is not labelled, infer it from the title and description, and trust the more demanding signal when they disagree.
-
-Return up to 10 roles, best first. If at least 10 jobs pass the discipline and level checks, return 10: do not stop at the first five just because they are stronger. If fewer than 10 pass, return fewer rather than padding with weak, wrong-discipline, or wrong-level roles.
-
-Make the list feel curated rather than generated:
-- Do not return two postings that are effectively the same role at the same company (same title or a near-duplicate description). Keep the stronger one.
-- Prefer variety across companies and teams, so the candidate sees real options rather than ten versions of one job.
-- Avoid repeating a role from the "roles already shown" list when a fresh, credible alternative exists.
-- Write each reason as one specific sentence naming the concrete overlap between this candidate and this job. Say what they have done, what the role needs, and why it lines up. Never write generic praise such as "great fit" or "matches your skills".
-
-Score 0-100: 90+ only for an exceptional, obvious next step; 70-89 for a strong credible match; below 70 for a plausible role with a real gap. Sort by score, then by how compelling the next step is.
-
-The most common mistake is to include a Senior, Staff, Principal, Lead, Director, Executive, internship, graduate, or temporary role because the skills match. Treat those as level mismatches and leave them out. If that leaves fewer than 10 credible roles, return fewer.
-
-If a scope is given, choose only jobs inside that scope; never recommend a job outside it."""
+If a scope is given, choose only jobs inside that scope."""
 
 RESPONSE_SCHEMA: dict[str, Any] = {
     "type": "object",
@@ -139,8 +119,8 @@ def build_prompt(
         f"Return up to {FINAL_LIMIT} jobs that are a realistic next step for this "
         f"candidate, best fit first. If at least {FINAL_LIMIT} jobs pass the "
         f"discipline and level checks, return {FINAL_LIMIT}; return fewer only when "
-        f"the remaining jobs are clearly poor fits. Never pad the list with weak, "
-        f"wrong-discipline, or wrong-level matches."
+        f"the remaining jobs are clearly poor fits. Never include a job that fails "
+        f"the discipline or level checks just to reach {FINAL_LIMIT}."
     )
 
 
@@ -243,7 +223,10 @@ def rank_candidates(
         return None
 
     ranked = _normalize(payload, candidates)
-    if items and not ranked:
-        logger.warning("Ranking response contained no usable job ids")
+    if not ranked:
+        # An empty list from a non-empty pool is far more likely to be a model
+        # miss than a true "nothing fits". Treat it as a failure so a refresh
+        # never wipes a good previous list.
+        logger.warning("Ranking returned no usable jobs")
         return None
     return ranked
