@@ -29,8 +29,11 @@ Rules:
   executive roles. If the profile does not state a number, infer it from the CV
   dates and apply the same rule.
 - A job that is merely similar by embedding, or merely in tech, must not be included.
-- Prefer a short list of strong matches over ten weak ones. If fewer than 10 jobs are
-  genuinely plausible, return fewer. Returning zero is allowed.
+- Return up to 10 jobs. When at least 10 jobs are genuinely plausible, return 10: do
+  not stop early just because the top few are stronger. Return fewer only when the
+  remaining jobs fail a concrete test (wrong discipline, wrong seniority, or no
+  overlap with the candidate's core skills). Never pad the list with weak or
+  wrong-discipline matches.
 - Sort the results best fit first and give each a score from 0 to 100, where 90+ is an
   exceptional match. The reason must be one short sentence grounded in the candidate
   and the job.
@@ -105,9 +108,10 @@ def build_prompt(
         f"CANDIDATE PROFILE\n{profile_text}{scope_block}\n\n"
         f"CANDIDATE JOBS ({len(candidates)} jobs, pre-ranked by semantic similarity)\n\n"
         f"{jobs}\n\n"
-        f"Return only jobs that are a realistic next step for this candidate, "
-        f"best fit first, up to {FINAL_LIMIT}. It is better to return fewer than "
-        f"to pad the list with weak or wrong-discipline matches."
+        f"Return up to {FINAL_LIMIT} jobs that are a realistic next step for this "
+        f"candidate, best fit first. Aim for {FINAL_LIMIT} when that many realistic "
+        f"matches exist; return fewer only when the remaining jobs are clearly poor "
+        f"fits. Never pad the list with weak or wrong-discipline matches."
     )
 
 

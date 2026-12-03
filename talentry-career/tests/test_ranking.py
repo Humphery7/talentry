@@ -47,11 +47,12 @@ def test_normalize_drops_unknown_or_duplicate_job_ids():
     assert [item["job"]["id"] for item in ranked] == [1]
 
 
-def test_prompt_tells_the_model_to_prefer_fewer_strong_matches():
+def test_prompt_asks_for_ten_when_ten_realistic_matches_exist():
     prompt = build_prompt(
         "Years of experience: 2\nCareer stage: early-career.",
         [_candidate(1)],
     )
 
     assert "realistic next step" in prompt
-    assert "better to return fewer" in prompt
+    assert "Aim for 10" in prompt
+    assert "Never pad" in prompt
