@@ -7,7 +7,11 @@ from pydantic import BaseModel
 from db.connect import ConnectionDep
 from schemas.recommendations import RecommendationItem, RefreshResult
 from services import ai_keys
-from services.recommendations import list_for_user, refresh_recommendations
+from services.recommendations import (
+    RankingUnavailable,
+    list_for_user,
+    refresh_recommendations,
+)
 
 router = APIRouter(prefix="/recommendations", tags=["recommendations"])
 
@@ -46,6 +50,8 @@ def refresh_user(
         )
     except ai_keys.MissingApiKey as exc:
         raise HTTPException(status_code=428, detail=str(exc)) from exc
+    except RankingUnavailable as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
     return RefreshResult(user_id=user_id, count=count)
 
 

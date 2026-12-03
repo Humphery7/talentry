@@ -140,8 +140,9 @@ function toJobsQuery(filters: RecommendationFilters): JobsQuery {
   };
 }
 
-/** "New jobs" means new *and eligible*; otherwise the banner nags forever. */
+/** "New jobs" means new, eligible *and not already applied to*. */
 async function countNewJobs(
+  userId: string,
   since: Date,
   filters: RecommendationFilters,
 ): Promise<number> {
@@ -150,9 +151,19 @@ async function countNewJobs(
     : undefined;
   const { sql, params } = buildWhere(toJobsQuery(filters), regionLocs);
   const sinceParam = `$${params.length + 1}`;
+  const userParam = `$${params.length + 2}`;
   const extra = [
     'j.embedding IS NOT NULL',
     `(j.first_seen_at::timestamptz > ${sinceParam} OR j.embedding_updated_at > ${sinceParam})`,
+    `NOT EXISTS (
+       SELECT 1 FROM applications a
+       WHERE a.user_id = ${userParam}::uuid AND a.job_id = j.id
+     )`,
+    `NOT EXISTS (
+       SELECT 1 FROM agent_applications a
+       WHERE a.user_id = ${userParam}::uuid AND a.job_id = j.id
+         AND a.status <> 'cancelled'
+     )`,
   ].join(' AND ');
 
   const { rows } = await pool.query<{ count: number }>(
@@ -160,7 +171,7 @@ async function countNewJobs(
        FROM jobs j
        LEFT JOIN companies c ON c.slug = j.company_slug
        ${sql ? `${sql} AND ` : 'WHERE '}${extra}`,
-    [...params, since],
+    [...params, since, userId],
   );
   return rows[0]?.count ?? 0;
 }
@@ -179,7 +190,7 @@ async function getMeta(
       profileChanged:
         row.embeddingUpdatedAt !== null &&
         row.embeddingUpdatedAt > row.generatedAt,
-      newJobs: await countNewJobs(row.generatedAt, filters),
+      newJobs: await countNewJobs(userId, row.generatedAt, filters),
     };
   } catch (err) {
     // The career service owns this table; before its first run it may not exist.

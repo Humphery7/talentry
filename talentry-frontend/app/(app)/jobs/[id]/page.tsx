@@ -3,9 +3,8 @@ import { notFound } from 'next/navigation'
 import type { Metadata } from 'next'
 import sanitizeHtml from 'sanitize-html'
 import { getJob } from '@/lib/api'
-import ApplyButton from '@/components/ApplyButton'
-import AutoApplyButton from '@/components/AutoApplyButton'
 import CompanyLogo from '@/components/CompanyLogo'
+import JobActions from '@/components/JobActions'
 type P = { params: Promise<{ id: string }> }
 
 const DESCRIPTION_TAGS = [
@@ -44,12 +43,7 @@ export default async function JobPage({ params }: P) {
         {description
           ? <div className="job-desc" dangerouslySetInnerHTML={{ __html: description }} />
           : <p className="m" style={{ marginBottom: 24 }}>No description provided.</p>}
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 12 }}>
-          <AutoApplyButton jobId={job.id} />
-          <a href={job.url} target="_blank" rel="noreferrer" className="btn" style={{ textDecoration: 'none' }}>Apply on company site</a>
-          <ApplyButton jobId={job.id} />
-          <Link href={`/interview?jobId=${job.id}`} className="btn" style={{ textDecoration: 'none' }}>Interview prep</Link>
-        </div>
+        <JobActions jobId={job.id} url={job.url} />
       </div>
     </div>
   )

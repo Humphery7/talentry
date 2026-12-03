@@ -4,6 +4,7 @@ import { useRouter } from 'next/navigation'
 import { useState } from 'react'
 import { loadSession } from '@/lib/auth'
 import { ApiError, call, type Batch } from '@/lib/applications'
+import { invalidateAppliedJobs } from '@/lib/useAppliedJobs'
 import KeyNotice from './KeyNotice'
 
 export default function AutoApplyButton({ jobId }: { jobId: number }) {
@@ -21,8 +22,15 @@ export default function AutoApplyButton({ jobId }: { jobId: number }) {
     setKeyNeeded(false)
     try {
       const result = await call<Batch>('', 'POST', { jobIds: [jobId] })
+      // The job may have been applied to since the page loaded. Refresh the
+      // shared status cache either way so every card agrees with the server.
+      invalidateAppliedJobs()
       if (result.count === 0) {
-        setNote('You already have an application for this job.')
+        setNote(
+          result.skipped?.length
+            ? 'You already have an application for this job.'
+            : 'Talentry could not start this application. Check your profile and try again.',
+        )
         setBusy(false)
         return
       }

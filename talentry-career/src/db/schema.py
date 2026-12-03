@@ -153,6 +153,11 @@ CREATE INDEX IF NOT EXISTS idx_agent_applications_status
   ON agent_applications (status, created_at);
 CREATE INDEX IF NOT EXISTS idx_agent_applications_user
   ON agent_applications (user_id, created_at DESC);
+-- Recommendations and the apply guard look up "does this user already have an
+-- application for this job?" on every card and every refresh.
+CREATE INDEX IF NOT EXISTS idx_agent_applications_user_job
+  ON agent_applications (user_id, job_id)
+  WHERE status <> 'cancelled';
 CREATE INDEX IF NOT EXISTS idx_agent_applications_queue
   ON agent_applications (status, run_after, created_at);
 """

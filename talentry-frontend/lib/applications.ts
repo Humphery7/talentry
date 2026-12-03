@@ -143,6 +143,13 @@ export interface Batch {
   skipped: number[]
 }
 
+/** One job the user has already applied to, from either apply path. */
+export interface AppliedJob {
+  jobId: number
+  status: Status
+  source: 'manual' | 'agent'
+}
+
 export const STATUS_TEXT: Record<Status, [string, string]> = {
   queued: ['Queued', 'Waiting for Talentry to pick this up.'],
   in_progress: ['Preparing', 'Talentry is working on the application form.'],
@@ -185,6 +192,11 @@ export async function documentPdf(
 
 export function applyWithAgent(jobIds: number[]) {
   return call<Batch>('', 'POST', { jobIds })
+}
+
+/** Every job this user has applied to, so cards can say so before a click. */
+export function listAppliedJobs() {
+  return request<{ items: AppliedJob[] }>('/api/applications/status')
 }
 
 /** One page of the submitted archive, newest first. */

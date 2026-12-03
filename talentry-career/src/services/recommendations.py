@@ -14,6 +14,16 @@ logger = logging.getLogger(__name__)
 TOP_N = 100
 MAX_CV_TEXT = 8_000
 
+
+class RankingUnavailable(RuntimeError):
+    """The model could not rank the candidate's jobs.
+
+    Returning similarity-ordered jobs here used to look like a successful
+    refresh while quietly replacing thoughtful matches with generic software
+    roles. A user-triggered refresh now fails visibly instead.
+    """
+
+
 PROFILES = """
 SELECT user_id, headline, current_title, years_experience, location, summary, cv_data
 FROM candidate_profiles
@@ -22,7 +32,7 @@ WHERE profile_embedding IS NOT NULL
 ORDER BY user_id
 """
 
-CANDIDATES = """
+CANDIDATES = r"""
 SELECT j.id, j.title, j.description, j.locations_json, j.employment_type,
        j.workplace_type, j.seniority, j.occupation, j.technologies_json,
        c.name AS company_name, j.distance, 1 - j.distance AS similarity
@@ -34,6 +44,31 @@ CROSS JOIN LATERAL (
          jobs.embedding <=> p.profile_embedding AS distance
   FROM jobs
   WHERE jobs.status = 'open' AND jobs.embedding IS NOT NULL
+    -- Never suggest a job the candidate already applied to, whether the
+    -- application was made by hand or by the agent. A cancelled run did not
+    -- submit anything, so it is allowed back into the pool.
+    AND NOT EXISTS (
+      SELECT 1 FROM applications a
+      WHERE a.user_id = p.user_id AND a.job_id = jobs.id
+    )
+    AND NOT EXISTS (
+      SELECT 1 FROM agent_applications a
+      WHERE a.user_id = p.user_id AND a.job_id = jobs.id
+        AND a.status <> 'cancelled'
+    )
+    -- Keep early-career candidates out of roles that are clearly above their
+    -- stage. The LLM sees the same rule, but this makes the pool itself sane
+    -- even when the ranking call is unavailable.
+    AND NOT (
+      p.years_experience IS NOT NULL
+      AND p.years_experience < 3
+      AND COALESCE(jobs.seniority, '') ~* '(^|[^a-z])(senior|staff|principal|lead|director|executive)([^a-z]|$)'
+    )
+    AND NOT (
+      p.years_experience IS NOT NULL
+      AND p.years_experience < 6
+      AND COALESCE(jobs.seniority, '') ~* '(^|[^a-z])(staff|principal|lead|director|executive)([^a-z]|$)'
+    )
     {filters}
   ORDER BY jobs.embedding <=> p.profile_embedding
   LIMIT %s
@@ -52,6 +87,17 @@ FROM job_recommendations r
 JOIN jobs j ON j.id = r.job_id
 LEFT JOIN companies c ON c.slug = j.company_slug
 WHERE r.user_id = %s
+  -- A list can be generated before an application is made. Hide those rows
+  -- immediately instead of waiting for the next refresh.
+  AND NOT EXISTS (
+    SELECT 1 FROM applications a
+    WHERE a.user_id = r.user_id AND a.job_id = r.job_id
+  )
+  AND NOT EXISTS (
+    SELECT 1 FROM agent_applications a
+    WHERE a.user_id = r.user_id AND a.job_id = r.job_id
+      AND a.status <> 'cancelled'
+  )
 ORDER BY r.rank
 """
 
@@ -96,8 +142,21 @@ def _build_profile_text(profile: dict[str, Any]) -> str:
 
     add("Headline", profile["headline"])
     add("Current title", profile["current_title"])
-    if profile["years_experience"] is not None:
-        parts.append(f"Years of experience: {profile['years_experience']}")
+    years = profile["years_experience"]
+    if years is not None:
+        parts.append(f"Years of experience: {years}")
+        if years < 3:
+            parts.append(
+                "Career stage: early-career. Do not recommend senior, staff, "
+                "principal, lead, director or executive roles."
+            )
+        elif years < 6:
+            parts.append(
+                "Career stage: mid-level. Do not recommend staff, principal, "
+                "lead, director or executive roles."
+            )
+        else:
+            parts.append("Career stage: experienced.")
     add("Location", profile["location"])
     add("Summary", profile["summary"])
 
@@ -122,24 +181,6 @@ def _to_candidate(row: dict[str, Any]) -> dict[str, Any]:
         "description": row["description"] or "",
         "similarity": float(row["similarity"] or 0.0),
     }
-
-
-def _fallback(candidate: dict[str, Any]) -> dict[str, Any]:
-    return {
-        "job": candidate,
-        "score": round(max(0.0, candidate["similarity"]) * 100, 2),
-        "reason": "Matches your profile based on semantic similarity.",
-    }
-
-
-def _fill(ranked: list[dict[str, Any]], candidates: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    chosen = {item["job"]["id"] for item in ranked}
-    for candidate in candidates:
-        if len(ranked) >= FINAL_LIMIT:
-            break
-        if candidate["id"] not in chosen:
-            ranked.append(_fallback(candidate))
-    return ranked
 
 
 def _previous_job_ids(conn: psycopg.Connection, user_id: UUID) -> list[int]:
@@ -292,10 +333,16 @@ def refresh_recommendations(
             scope=job_filters.describe(user_filters),
         )
         if ranked is None:
-            logger.warning("Falling back to similarity for user %s", owner)
-            ranked = [_fallback(candidate) for candidate in candidates[:FINAL_LIMIT]]
-        else:
-            ranked = _fill(ranked, candidates)
+            if user_id is not None:
+                raise RankingUnavailable(
+                    "We could not rank your matches right now. Please try again."
+                )
+            # A scheduled sweep must never replace a good list with generic
+            # similarity results. Leave the previous list in place.
+            logger.warning(
+                "Skipping recommendations for user %s: ranking failed.", owner
+            )
+            continue
 
         total += _save(conn, owner, ranked)
 

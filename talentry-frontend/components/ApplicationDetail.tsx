@@ -3,6 +3,7 @@ import Link from 'next/link'
 import { useCallback, useEffect, useState } from 'react'
 import { loadSession } from '@/lib/auth'
 import { ApiError, call, documentPdf, STATUS_TEXT, WORKING, type Attention, type Detail, type Field } from '@/lib/applications'
+import { invalidateAppliedJobs } from '@/lib/useAppliedJobs'
 
 const SOURCE: Record<string, string> = {
   profile: 'From your profile',
@@ -44,6 +45,9 @@ export default function ApplicationDetail({ id }: { id: string }) {
     setError('')
     try {
       await call(`/${id}${path}`, method, body)
+      // Cancelling removes the job from the applied set; retrying or approving
+      // changes its status. Either way, cards should re-read the truth.
+      invalidateAppliedJobs()
       await load()
       return true
     } catch (err) {

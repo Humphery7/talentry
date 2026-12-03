@@ -6,6 +6,17 @@ import { parseApply } from '../validators/applications.validator.js';
 
 export const applicationsRoutes = Router();
 
+// Read before the generic list: the frontend needs one cheap call to mark
+// already-applied jobs on every card.
+applicationsRoutes.get(
+  '/status',
+  requireAuth,
+  async (req: Request, res: Response) => {
+    res.set('Cache-Control', 'no-store');
+    res.json({ items: await applicationsService.statusForUser(req.user!.id) });
+  },
+);
+
 applicationsRoutes.post(
   '/',
   requireAuth,

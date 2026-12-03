@@ -11,6 +11,7 @@ import {
   type Recommendations,
 } from '@/lib/recommendations'
 import type { JobFacets } from '@/lib/data'
+import { invalidateAppliedJobs, useAppliedJobs } from '@/lib/useAppliedJobs'
 import { CoachFilters } from './CoachFilters'
 import { type CandidateProfile, useCandidateProfile } from './CandidateProfile'
 import KeyNotice from './KeyNotice'
@@ -61,21 +62,15 @@ function recommendationTags(item: Recommendation): string[] {
 function RecommendationCard({
   item,
   selected,
-  queued,
   onToggle,
 }: {
   item: Recommendation
   selected: boolean
-  queued: boolean
   onToggle: (jobId: number) => void
 }) {
   const tags = recommendationTags(item)
   return (
-    <article
-      className={`panel rec${selected ? ' is-selected' : ''}${
-        queued ? ' is-queued' : ''
-      }`}
-    >
+    <article className={`panel rec${selected ? ' is-selected' : ''}`}>
       <div className="rec-top">
         <span className="rec-rank">#{item.rank}</span>
         <span className="rec-score">{Math.round(item.score)}% match</span>
@@ -91,14 +86,13 @@ function RecommendationCard({
           {tags.map(tag => <span key={tag}>{tag}</span>)}
         </div>
       ) : null}
-      <label className={`rec-select${queued ? ' is-queued' : ''}`}>
+      <label className="rec-select">
         <input
           type="checkbox"
-          checked={selected || queued}
-          disabled={queued}
+          checked={selected}
           onChange={() => onToggle(item.jobId)}
         />
-        {queued ? 'Queued with Talentry' : 'Apply with Talentry agent'}
+        Apply with Talentry agent
       </label>
       <div className="rec-actions">
         <a
@@ -125,13 +119,13 @@ function RecommendationCard({
 
 export function CareerCoach({ facets }: { facets: JobFacets }) {
   const { user, profile } = useCandidateProfile()
+  const { applied, refresh: refreshApplied } = useAppliedJobs()
   const [recs, setRecs] = useState<Recommendations | null>(null)
   const [loading, setLoading] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [keyNeeded, setKeyNeeded] = useState(false)
   const [selected, setSelected] = useState<Set<number>>(new Set())
-  const [queued, setQueued] = useState<Set<number>>(new Set())
   const [agentBusy, setAgentBusy] = useState(false)
   const [agentError, setAgentError] = useState('')
   const [agentKeyNeeded, setAgentKeyNeeded] = useState(false)
@@ -164,12 +158,16 @@ export function CareerCoach({ facets }: { facets: JobFacets }) {
 
   useEffect(() => {
     if (!recs) return
-    const ids = new Set(recs.data.map(item => item.jobId))
+    const ids = new Set(
+      recs.data
+        .filter(item => !applied.has(item.jobId))
+        .map(item => item.jobId),
+    )
     setSelected(current => {
       const next = new Set([...current].filter(id => ids.has(id)))
       return next.size === current.size ? current : next
     })
-  }, [recs])
+  }, [recs, applied])
 
   async function generate(filters?: RecommendationFilters) {
     setBusy(true)
@@ -201,7 +199,7 @@ export function CareerCoach({ facets }: { facets: JobFacets }) {
     setSelected(
       new Set(
         recs.data
-          .filter(item => !queued.has(item.jobId))
+          .filter(item => !applied.has(item.jobId))
           .map(item => item.jobId),
       ),
     )
@@ -212,8 +210,11 @@ export function CareerCoach({ facets }: { facets: JobFacets }) {
   }
 
   async function startAgent() {
-    const jobIds = [...selected].filter(id => !queued.has(id))
-    if (!jobIds.length) return
+    const jobIds = [...selected].filter(id => !applied.has(id))
+    if (!jobIds.length) {
+      setSelected(new Set())
+      return
+    }
 
     setAgentBusy(true)
     setAgentError('')
@@ -222,15 +223,11 @@ export function CareerCoach({ facets }: { facets: JobFacets }) {
     try {
       const result = await applyWithAgent(jobIds)
       const skipped = result.skipped ?? []
-      setQueued(
-        current =>
-          new Set([
-            ...current,
-            ...result.jobs.map(job => job.jobId),
-            ...skipped,
-          ]),
-      )
       setSelected(new Set())
+      // Pull the fresh statuses immediately so the cards that were just queued
+      // disappear from the recommendation list instead of looking unapplied.
+      invalidateAppliedJobs()
+      await refreshApplied()
       if (result.count === 0 && skipped.length) {
         setAgentNotice('Those jobs already have applications.')
       } else {
@@ -310,9 +307,13 @@ export function CareerCoach({ facets }: { facets: JobFacets }) {
   }
 
   const stale = recs ? staleReasons(recs.meta) : ''
-  const selectableIds = recs
-    ? recs.data.filter(item => !queued.has(item.jobId)).map(item => item.jobId)
+  // The API already removes applied jobs, but this also covers a job applied to
+  // while the page is open. Never show an "Apply" control for it again.
+  const visibleRecs = recs
+    ? recs.data.filter(item => !applied.has(item.jobId))
     : []
+  const hiddenApplied = recs ? recs.data.length - visibleRecs.length : 0
+  const selectableIds = visibleRecs.map(item => item.jobId)
   const allSelected =
     selectableIds.length > 0 && selectableIds.every(id => selected.has(id))
 
@@ -392,6 +393,9 @@ export function CareerCoach({ facets }: { facets: JobFacets }) {
       {agentNotice ? (
         <section className="panel rec-agent-notice" role="status">
           <p>{agentNotice}</p>
+          <Link href="/applications" style={{ textDecoration: 'underline' }}>
+            View your applications
+          </Link>
         </section>
       ) : null}
 
@@ -403,7 +407,7 @@ export function CareerCoach({ facets }: { facets: JobFacets }) {
         </section>
       ) : null}
 
-      {recs && stale && recs.data.length ? (
+      {recs && stale && visibleRecs.length ? (
         <section className="panel rec-notice">
           <p>
             <b>These recommendations may be out of date.</b> Since we generated
@@ -419,14 +423,33 @@ export function CareerCoach({ facets }: { facets: JobFacets }) {
         </section>
       ) : null}
 
-      {recs && recs.data.length ? (
+      {hiddenApplied > 0 ? (
+        <section className="panel rec-notice">
+          <p>
+            <b>
+              {hiddenApplied} {hiddenApplied === 1 ? 'job' : 'jobs'} you already
+              applied to {hiddenApplied === 1 ? 'is' : 'are'} hidden.
+            </b>{' '}
+            The coach only shows roles you have not applied to yet.
+          </p>
+          <Link
+            href="/applications"
+            className="btn rec-refresh"
+            style={{ textDecoration: 'none' }}
+          >
+            View applications
+          </Link>
+        </section>
+      ) : null}
+
+      {recs && visibleRecs.length ? (
         <>
           <div className="rec-head">
             <div>
               <h2 style={{ fontSize: 28 }}>Recommended for you</h2>
               <p className="m">
                 Apply manually, or pick roles and let the Talentry agent handle
-                the applications.
+                the applications. Jobs you have already applied to are hidden.
               </p>
             </div>
             <div className="rec-head-actions">
@@ -447,12 +470,11 @@ export function CareerCoach({ facets }: { facets: JobFacets }) {
             </div>
           </div>
           <div className="recs">
-            {recs.data.map(item => (
+            {visibleRecs.map(item => (
               <RecommendationCard
                 key={item.jobId}
                 item={item}
                 selected={selected.has(item.jobId)}
-                queued={queued.has(item.jobId)}
                 onToggle={toggleSelected}
               />
             ))}
@@ -504,6 +526,23 @@ export function CareerCoach({ facets }: { facets: JobFacets }) {
             disabled={busy}
           >
             {busy ? 'Generating…' : 'Generate my recommendations'}
+          </button>
+        </section>
+      ) : null}
+
+      {recs && recs.data.length > 0 && !visibleRecs.length && !loading ? (
+        <section className="panel">
+          <h2>You have applied to every recommendation</h2>
+          <p className="m" style={{ margin: '10px 0 20px' }}>
+            Refresh to search the current job pool for roles you have not
+            applied to yet.
+          </p>
+          <button
+            className="btn coach-btn"
+            onClick={() => void generate()}
+            disabled={busy}
+          >
+            {busy ? 'Refreshing…' : 'Refresh recommendations'}
           </button>
         </section>
       ) : null}

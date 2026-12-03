@@ -3,6 +3,7 @@
 import Link from 'next/link'
 import { memo, type CSSProperties } from 'react'
 import type { CompanyGroup } from '@/lib/data'
+import { useAppliedJobs } from '@/lib/useAppliedJobs'
 import { useSaved } from '@/lib/useSaved'
 import CompanyLogo from './CompanyLogo'
 import { Icon, Verified } from './ui'
@@ -25,6 +26,7 @@ export default memo(function CompanyJobGroup({
   index: number
 }) {
   const { ids, toggle } = useSaved()
+  const { applied } = useAppliedJobs()
   const jobCount = group.jobs.length
 
   return (
@@ -54,6 +56,9 @@ export default memo(function CompanyJobGroup({
             <Link href={`/jobs/${job.id}`} className="cg-link">
               <span className="cg-dot" />
               <span className="cg-title">{job.title}</span>
+              {applied.has(job.id) ? (
+                <span className="cg-applied">Applied</span>
+              ) : null}
               <span className="cg-loc">{job.loc}</span>
               <span className="cg-date">{job.date}</span>
             </Link>

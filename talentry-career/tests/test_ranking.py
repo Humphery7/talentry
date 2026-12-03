@@ -1,0 +1,57 @@
+from services.ranking import _normalize, build_prompt
+
+
+def _candidate(job_id: int, title: str = "Backend Engineer") -> dict:
+    return {
+        "id": job_id,
+        "title": title,
+        "company": "Example",
+        "locations": ["Remote"],
+        "seniority": "mid",
+        "occupation": "backend-developer",
+        "employment_type": "Full time",
+        "workplace_type": "Remote",
+        "technologies": ["Python"],
+        "similarity": 0.8,
+        "description": "Build APIs.",
+    }
+
+
+def test_normalize_keeps_only_known_jobs_and_caps_the_list():
+    candidates = [_candidate(job_id) for job_id in range(1, 13)]
+    payload = {
+        "recommendations": [
+            {"job_id": index, "score": 90, "reason": "Good fit."}
+            for index in range(1, 13)
+        ]
+    }
+
+    ranked = _normalize(payload, candidates)
+
+    assert len(ranked) == 10
+    assert [item["job"]["id"] for item in ranked] == list(range(1, 11))
+
+
+def test_normalize_drops_unknown_or_duplicate_job_ids():
+    candidates = [_candidate(1), _candidate(2)]
+    payload = {
+        "recommendations": [
+            {"job_id": 1, "score": 90, "reason": "Good fit."},
+            {"job_id": 1, "score": 80, "reason": "Duplicate."},
+            {"job_id": 99, "score": 70, "reason": "Unknown."},
+        ]
+    }
+
+    ranked = _normalize(payload, candidates)
+
+    assert [item["job"]["id"] for item in ranked] == [1]
+
+
+def test_prompt_tells_the_model_to_prefer_fewer_strong_matches():
+    prompt = build_prompt(
+        "Years of experience: 2\nCareer stage: early-career.",
+        [_candidate(1)],
+    )
+
+    assert "realistic next step" in prompt
+    assert "better to return fewer" in prompt

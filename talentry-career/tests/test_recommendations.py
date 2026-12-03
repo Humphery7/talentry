@@ -1,7 +1,7 @@
 from uuid import uuid4
 
 import routes.recommendations as routes
-from services.recommendations import _candidates
+from services.recommendations import READ, _build_profile_text, _candidates
 
 
 class FakeCursor:
@@ -96,3 +96,52 @@ def test_candidates_do_not_exclude_when_there_is_no_previous_list():
 
     assert conn.cursor_obj.sql is not None
     assert "jobs.id <> ALL(%s)" not in conn.cursor_obj.sql
+
+
+def test_candidates_never_include_jobs_the_user_already_applied_to():
+    conn = FakeConn()
+
+    _candidates(conn, uuid4(), None)
+
+    sql = conn.cursor_obj.sql
+    assert sql is not None
+    # Manual "I applied" rows and every non-cancelled agent run are excluded.
+    assert "FROM applications a" in sql
+    assert "FROM agent_applications a" in sql
+    assert "a.status <> 'cancelled'" in sql
+
+
+def test_saved_recommendations_hide_jobs_applied_to_after_generation():
+    # A list can be generated, then the user applies. The read path must hide
+    # that row immediately instead of waiting for the next refresh.
+    assert "FROM applications a" in READ
+    assert "FROM agent_applications a" in READ
+    assert "a.status <> 'cancelled'" in READ
+
+
+def test_candidates_guard_early_career_candidates_from_senior_roles():
+    conn = FakeConn()
+
+    _candidates(conn, uuid4(), None)
+
+    sql = conn.cursor_obj.sql
+    assert sql is not None
+    assert "p.years_experience < 3" in sql
+    assert "senior|staff|principal|lead|director|executive" in sql
+
+
+def test_profile_text_makes_the_career_stage_explicit():
+    text = _build_profile_text(
+        {
+            "headline": "Backend and AI engineer",
+            "current_title": "Software Engineer",
+            "years_experience": 2,
+            "location": "Lagos",
+            "summary": None,
+            "cv_data": "Python, FastAPI, LLMs",
+        }
+    )
+
+    assert "Years of experience: 2" in text
+    assert "early-career" in text
+    assert "Do not recommend senior" in text

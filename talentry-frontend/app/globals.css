@@ -157,8 +157,10 @@ select.f{appearance:none;background-image:url("data:image/svg+xml,%3Csvg xmlns='
 .tags{display:flex;flex-wrap:wrap;gap:4px 14px;color:var(--mute);font-size:14px;transition:color .3s}
 .job:hover .tags,.job:hover .sal2{color:#ddd}
 .sal2{color:var(--mute);font-size:14px}
-.foot{display:flex;align-items:center;gap:16px;margin-top:auto;padding-top:8px}
+.foot{display:flex;align-items:center;gap:16px;margin-top:auto;padding-top:8px;flex-wrap:wrap}
 .foot span{display:flex;align-items:center;gap:6px;font-size:15px}.foot svg{color:var(--mute);font-size:20px}
+.foot .applied-pill{display:inline-flex;padding:6px 12px;border-radius:99px;background:var(--ok);color:#fff;font-size:12px;font-weight:600;white-space:nowrap}
+.job:hover .applied-pill{background:#fff;color:#111}
 .det{margin-left:auto;height:46px;padding:0 28px;border-radius:99px;background:var(--accent);color:var(--on-accent);font-size:13px;font-weight:500;transition:background-color .3s,color .3s,transform .25s var(--ease)}
 .det:active{transform:scale(.94)}.job:hover .det{background:#fff;color:#111}
 .empty{grid-column:1/-1;text-align:center;padding:64px 16px;color:var(--mute)}.empty b{display:block;color:var(--ink);font-size:18px;margin-bottom:6px}
@@ -402,6 +404,18 @@ body{background:linear-gradient(var(--pg1),var(--pg2)) fixed;transition:backgrou
   white-space: nowrap;
   font-size: 15px;
   font-weight: 400;
+}
+
+/* Applied marker shown on the row */
+.cg-applied {
+  flex: none;
+  padding: 3px 9px;
+  border-radius: 99px;
+  background: var(--ok);
+  color: #fff;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
 }
 
 /* Location — right-aligned, italic, muted */

@@ -254,6 +254,7 @@ export async function queueTop(
        AND NOT EXISTS (
          SELECT 1 FROM agent_applications a
          WHERE a.user_id = r.user_id AND a.job_id = r.job_id
+           AND a.status <> 'cancelled'
        )
        AND NOT EXISTS (
          SELECT 1 FROM applications a

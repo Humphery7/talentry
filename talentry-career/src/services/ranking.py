@@ -10,18 +10,32 @@ from services.gemini import get_client
 logger = logging.getLogger(__name__)
 
 FINAL_LIMIT = 10
-MAX_DESCRIPTION = 400
+MAX_DESCRIPTION = 600
 
-SYSTEM_INSTRUCTION = """You are a technical recruiter ranking job openings for one candidate.
+SYSTEM_INSTRUCTION = """You are a strict technical recruiter deciding which jobs one candidate should apply to.
 
-Use only the candidate profile and the candidate jobs provided. Judge fit on role,
-skills, technologies, seniority, location, and workplace type. Do not invent facts
-that are not in the profile or the job. If a field is unknown, treat it as unknown
-rather than a reason to reject. Pick at most 10 jobs. If fewer than 10 are plausible,
-return fewer. Sort the results best fit first and give each a score from 0 to 100,
-where 90+ is an exceptional match. The reason must be one short sentence grounded
-in the candidate and the job. If a scope is given, choose only jobs inside that
-scope; never recommend a job outside it."""
+Use only the candidate profile and the candidate jobs provided. Judge fit on role
+discipline, skills and technologies, seniority, location, and workplace type. Do not
+invent facts that are not in the profile or the job. If a field is unknown, treat it
+as unknown rather than a reason to reject.
+
+Rules:
+- Only recommend a job when the candidate's actual background supports it. A backend
+  or AI engineer is not a fit for a frontend or full-stack role unless the profile
+  shows that kind of work. A shared "software" label is not enough.
+- Respect seniority. A candidate with under 3 years of experience is early-career:
+  do not recommend senior, staff, principal, lead, director or executive roles. A
+  candidate with under 6 years should not get staff, principal, lead, director or
+  executive roles. If the profile does not state a number, infer it from the CV
+  dates and apply the same rule.
+- A job that is merely similar by embedding, or merely in tech, must not be included.
+- Prefer a short list of strong matches over ten weak ones. If fewer than 10 jobs are
+  genuinely plausible, return fewer. Returning zero is allowed.
+- Sort the results best fit first and give each a score from 0 to 100, where 90+ is an
+  exceptional match. The reason must be one short sentence grounded in the candidate
+  and the job.
+- If a scope is given, choose only jobs inside that scope; never recommend a job
+  outside it."""
 
 RESPONSE_SCHEMA: dict[str, Any] = {
     "type": "object",
@@ -91,7 +105,9 @@ def build_prompt(
         f"CANDIDATE PROFILE\n{profile_text}{scope_block}\n\n"
         f"CANDIDATE JOBS ({len(candidates)} jobs, pre-ranked by semantic similarity)\n\n"
         f"{jobs}\n\n"
-        f"Return the best up to {FINAL_LIMIT} job IDs for this candidate."
+        f"Return only jobs that are a realistic next step for this candidate, "
+        f"best fit first, up to {FINAL_LIMIT}. It is better to return fewer than "
+        f"to pad the list with weak or wrong-discipline matches."
     )
 
 
@@ -166,4 +182,15 @@ def rank_candidates(
         logger.exception("Could not rank jobs with the LLM")
         return None
 
-    return _normalize(payload, candidates)
+    # A malformed response must not look like "the model found no matches":
+    # saving an empty list would wipe a good previous recommendation set.
+    items = payload.get("recommendations") if isinstance(payload, dict) else None
+    if not isinstance(items, list):
+        logger.warning("Ranking response had an unexpected shape")
+        return None
+
+    ranked = _normalize(payload, candidates)
+    if items and not ranked:
+        logger.warning("Ranking response contained no usable job ids")
+        return None
+    return ranked

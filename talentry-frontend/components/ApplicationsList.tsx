@@ -3,6 +3,7 @@ import Link from 'next/link'
 import { useCallback, useEffect, useState } from 'react'
 import { loadSession } from '@/lib/auth'
 import { ApiError, call, normalizeApplicationList, STATUS_TEXT, type ApplicationList, type Row, type Status } from '@/lib/applications'
+import { invalidateAppliedJobs } from '@/lib/useAppliedJobs'
 
 const GROUPS: [string, Status[]][] = [
   ['Needs your attention', ['needs_input', 'pending_approval', 'awaiting_code', 'unconfirmed']],
@@ -33,9 +34,11 @@ export default function ApplicationsList() {
     setMsg('Looking at your best matches…')
     try {
       const result = await call<{ queued: number }>('/queue-top', 'POST', { limit: 5 })
+      // Newly queued jobs should be marked as applied on every other page.
+      if (result.queued) invalidateAppliedJobs()
       setMsg(result.queued
         ? `Queued ${result.queued} recommended job(s). Nothing is submitted until you approve it.`
-        : 'No new recommended jobs to queue. Generate recommendations in Career Coach first.')
+        : 'No new recommended jobs to queue. You may have applied to your top matches already, or need to generate recommendations in Career Coach first.')
       await load()
     } catch (error) {
       setMsg(error instanceof ApiError ? error.messages.join(' ') : 'Could not queue jobs.')
