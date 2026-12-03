@@ -42,6 +42,8 @@ Make the list feel curated rather than generated:
 
 Score 0-100: 90+ only for an exceptional, obvious next step; 70-89 for a strong credible match; below 70 for a plausible role with a real gap. Sort by score, then by how compelling the next step is.
 
+The most common mistake is to include a Senior, Staff, Principal, Lead, Director, Executive, internship, graduate, or temporary role because the skills match. Treat those as level mismatches and leave them out. If that leaves fewer than 10 credible roles, return fewer.
+
 If a scope is given, choose only jobs inside that scope; never recommend a job outside it."""
 
 RESPONSE_SCHEMA: dict[str, Any] = {
@@ -135,7 +137,7 @@ def build_prompt(
         f"Return up to {FINAL_LIMIT} jobs that are a realistic next step for this "
         f"candidate, best fit first. Aim for {FINAL_LIMIT} when that many realistic "
         f"matches exist; return fewer only when the remaining jobs are clearly poor "
-        f"fits. Never pad the list with weak or wrong-discipline matches."
+        f"fits. Never pad the list with weak, wrong-discipline, or wrong-level matches."
     )
 
 

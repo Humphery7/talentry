@@ -142,8 +142,21 @@ def _build_profile_text(profile: dict[str, Any]) -> str:
         parts.append(f"Years of experience: {years}")
         if years < 3:
             parts.append("Career stage: early-career.")
+            parts.append(
+                "Level check: with this little experience, a Senior, Staff, "
+                "Principal, Lead, Director, or Executive title, a role asking for "
+                "meaningfully more years, or an internship/graduate/temporary "
+                "contract is usually a level mismatch. Include one only if the "
+                "profile gives a concrete reason it is still the right next step."
+            )
         elif years < 6:
             parts.append("Career stage: mid-level.")
+            parts.append(
+                "Level check: a Staff, Principal, Lead, Director, or Executive "
+                "title, or a role asking for many more years, is usually a level "
+                "mismatch. Include one only if the profile gives a concrete "
+                "reason it is still the right next step."
+            )
         else:
             parts.append("Career stage: experienced.")
     add("Location", profile["location"])
