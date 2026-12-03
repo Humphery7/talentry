@@ -11,7 +11,7 @@ from services.ranking import FINAL_LIMIT, rank_candidates
 
 logger = logging.getLogger(__name__)
 
-TOP_N = 100
+TOP_N = 150
 MAX_CV_TEXT = 8_000
 
 

@@ -30,7 +30,9 @@ Then read every candidate job and judge it on five questions:
 
 Keep a job only when all five hold. A shared "software" label, a high embedding similarity, or one matching keyword is not enough. If a field is missing, reason from the title and description; never invent facts.
 
-Return up to 10 roles, best first. Aim for 10 when 10 are genuinely credible, and return fewer when they are not — never pad the page with weak matches.
+Use the candidate's stated years of experience as a reality check on level. Count the years the job asks for. A role labelled Senior, Staff, Principal, Lead, Director, or Executive — or one whose description asks for meaningfully more years than the candidate has — is not a credible next step, even when the skills line up; leave it out. Roles clearly below the candidate, such as internships, graduate programmes, or temporary contracts, are also a step down unless the profile shows they want one. When a level is not labelled, infer it from the title and description, and trust the more demanding signal when they disagree.
+
+Return up to 10 roles, best first. Aim for 10 when 10 are genuinely credible, and return fewer when they are not — never pad the page with weak matches or level mismatches.
 
 Make the list feel curated rather than generated:
 - Do not return two postings that are effectively the same role at the same company (same title or a near-duplicate description). Keep the stronger one.
