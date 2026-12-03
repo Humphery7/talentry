@@ -56,19 +56,9 @@ CROSS JOIN LATERAL (
       WHERE a.user_id = p.user_id AND a.job_id = jobs.id
         AND a.status <> 'cancelled'
     )
-    -- Keep early-career candidates out of roles that are clearly above their
-    -- stage. The LLM sees the same rule, but this makes the pool itself sane
-    -- even when the ranking call is unavailable.
-    AND NOT (
-      p.years_experience IS NOT NULL
-      AND p.years_experience < 3
-      AND COALESCE(jobs.seniority, '') ~* '(^|[^a-z])(senior|staff|principal|lead|director|executive)([^a-z]|$)'
-    )
-    AND NOT (
-      p.years_experience IS NOT NULL
-      AND p.years_experience < 6
-      AND COALESCE(jobs.seniority, '') ~* '(^|[^a-z])(staff|principal|lead|director|executive)([^a-z]|$)'
-    )
+    -- Seniority is a judgement call, not a filter. The embedding stage only
+    -- narrows by meaning and scope; the ranking prompt reasons about whether
+    -- the level is a credible next step for this particular candidate.
     {filters}
   ORDER BY jobs.embedding <=> p.profile_embedding
   LIMIT %s
@@ -113,7 +103,12 @@ SELECT filters FROM recommendation_filters WHERE user_id = %s
 """
 
 PREVIOUS = """
-SELECT job_id FROM job_recommendations WHERE user_id = %s
+SELECT r.job_id, j.title, c.name AS company_name
+FROM job_recommendations r
+JOIN jobs j ON j.id = r.job_id
+LEFT JOIN companies c ON c.slug = j.company_slug
+WHERE r.user_id = %s
+ORDER BY r.rank
 """
 
 
@@ -146,15 +141,9 @@ def _build_profile_text(profile: dict[str, Any]) -> str:
     if years is not None:
         parts.append(f"Years of experience: {years}")
         if years < 3:
-            parts.append(
-                "Career stage: early-career. Do not recommend senior, staff, "
-                "principal, lead, director or executive roles."
-            )
+            parts.append("Career stage: early-career.")
         elif years < 6:
-            parts.append(
-                "Career stage: mid-level. Do not recommend staff, principal, "
-                "lead, director or executive roles."
-            )
+            parts.append("Career stage: mid-level.")
         else:
             parts.append("Career stage: experienced.")
     add("Location", profile["location"])
@@ -183,10 +172,18 @@ def _to_candidate(row: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def _previous_job_ids(conn: psycopg.Connection, user_id: UUID) -> list[int]:
-    with conn.cursor() as cur:
+def _previous(conn: psycopg.Connection, user_id: UUID) -> list[dict[str, Any]]:
+    """The roles the candidate saw last time, for freshness and de-duplication."""
+    with conn.cursor(row_factory=dict_row) as cur:
         cur.execute(PREVIOUS, (user_id,))
-        return [int(row[0]) for row in cur.fetchall()]
+        return [
+            {
+                "id": int(row["job_id"]),
+                "title": row["title"] or "",
+                "company": row["company_name"] or "",
+            }
+            for row in cur.fetchall()
+        ]
 
 
 def _candidates(
@@ -298,8 +295,13 @@ def refresh_recommendations(
     for profile in profiles:
         owner = profile["user_id"]
         user_filters = saved if saved is not None else load_filters(conn, owner)
-        previous = _previous_job_ids(conn, owner) if explore else []
-        candidates = _candidates(conn, owner, user_filters, exclude=previous)
+        previous = _previous(conn, owner) if explore else []
+        candidates = _candidates(
+            conn,
+            owner,
+            user_filters,
+            exclude=[item["id"] for item in previous],
+        )
         # If the fresh window is too small to fill a list, add the previously
         # shown jobs back rather than returning a short page.
         if previous and len(candidates) < FINAL_LIMIT:
@@ -331,6 +333,7 @@ def refresh_recommendations(
             candidates,
             api_key=key,
             scope=job_filters.describe(user_filters),
+            seen=previous,
         )
         if ranked is None:
             if user_id is not None:

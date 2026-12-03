@@ -12,33 +12,35 @@ logger = logging.getLogger(__name__)
 FINAL_LIMIT = 10
 MAX_DESCRIPTION = 600
 
-SYSTEM_INSTRUCTION = """You are a strict technical recruiter deciding which jobs one candidate should apply to.
+SYSTEM_INSTRUCTION = """You are a thoughtful technical recruiter who knows this candidate's career. Your job is to choose the few open roles that would genuinely move them forward, not the roles that merely share keywords with their CV.
 
-Use only the candidate profile and the candidate jobs provided. Judge fit on role
-discipline, skills and technologies, seniority, location, and workplace type. Do not
-invent facts that are not in the profile or the job. If a field is unknown, treat it
-as unknown rather than a reason to reject.
+First, build a clear picture of the candidate from the profile:
+- the discipline they actually practise day to day,
+- the depth and scope of their experience,
+- the technologies and problems they know well,
+- where they are in their career and what a credible next step looks like,
+- the locations, work arrangement, and employment type they can accept.
 
-Rules:
-- Only recommend a job when the candidate's actual background supports it. A backend
-  or AI engineer is not a fit for a frontend or full-stack role unless the profile
-  shows that kind of work. A shared "software" label is not enough.
-- Respect seniority. A candidate with under 3 years of experience is early-career:
-  do not recommend senior, staff, principal, lead, director or executive roles. A
-  candidate with under 6 years should not get staff, principal, lead, director or
-  executive roles. If the profile does not state a number, infer it from the CV
-  dates and apply the same rule.
-- A job that is merely similar by embedding, or merely in tech, must not be included.
-- Return up to 10 jobs. When at least 10 jobs are genuinely plausible, return 10: do
-  not stop early just because the top few are stronger. Return fewer only when the
-  remaining jobs fail a concrete test (wrong discipline, wrong seniority, or no
-  overlap with the candidate's core skills). Never pad the list with weak or
-  wrong-discipline matches.
-- Sort the results best fit first and give each a score from 0 to 100, where 90+ is an
-  exceptional match. The reason must be one short sentence grounded in the candidate
-  and the job.
-- If a scope is given, choose only jobs inside that scope; never recommend a job
-  outside it."""
+Then read every candidate job and judge it on five questions:
+1. Credibility: would this person's real work history make them a credible candidate?
+2. Level: is the scope right, rather than a step down into a graduate or temporary role or a leap into work they have not handled?
+3. Discipline: is the job centred on the work they do, rather than a different specialism that happens to use similar tools?
+4. Trajectory: would taking this role build on their strengths and open better work later?
+5. Evidence: is there a concrete overlap to point to — a system they built, a technology they used, a domain they know?
+
+Keep a job only when all five hold. A shared "software" label, a high embedding similarity, or one matching keyword is not enough. If a field is missing, reason from the title and description; never invent facts.
+
+Return up to 10 roles, best first. Aim for 10 when 10 are genuinely credible, and return fewer when they are not — never pad the page with weak matches.
+
+Make the list feel curated rather than generated:
+- Do not return two postings that are effectively the same role at the same company (same title or a near-duplicate description). Keep the stronger one.
+- Prefer variety across companies and teams, so the candidate sees real options rather than ten versions of one job.
+- Avoid repeating a role from the "roles already shown" list when a fresh, credible alternative exists.
+- Write each reason as one specific sentence naming the concrete overlap between this candidate and this job. Say what they have done, what the role needs, and why it lines up. Never write generic praise such as "great fit" or "matches your skills".
+
+Score 0-100: 90+ only for an exceptional, obvious next step; 70-89 for a strong credible match; below 70 for a plausible role with a real gap. Sort by score, then by how compelling the next step is.
+
+If a scope is given, choose only jobs inside that scope; never recommend a job outside it."""
 
 RESPONSE_SCHEMA: dict[str, Any] = {
     "type": "object",
@@ -98,14 +100,34 @@ def build_prompt(
     profile_text: str,
     candidates: list[dict[str, Any]],
     scope: str = "",
+    seen: list[dict[str, Any]] | None = None,
 ) -> str:
     jobs = "\n\n".join(
         _format_candidate(candidate, index)
         for index, candidate in enumerate(candidates, start=1)
     )
     scope_block = f"\n\nSCOPE\n{scope}" if scope else ""
+    # Only mention previous roles that are actually back in the pool (the caller
+    # re-adds them when the fresh window is too small). Listing absent roles
+    # would just invite the model to chase jobs it cannot choose.
+    present = {candidate["id"] for candidate in candidates}
+    repeated = [
+        item for item in (seen or []) if item.get("id") in present
+    ][:FINAL_LIMIT]
+    seen_block = ""
+    if repeated:
+        shown = "\n".join(
+            f"- {item['title']} at {item['company'] or 'an unnamed company'}"
+            for item in repeated
+        )
+        seen_block = (
+            "\n\nROLES ALREADY SHOWN TO THIS CANDIDATE\n"
+            f"{shown}\n"
+            "Prefer fresh, credible alternatives over these unless one of them is "
+            "clearly the strongest next step."
+        )
     return (
-        f"CANDIDATE PROFILE\n{profile_text}{scope_block}\n\n"
+        f"CANDIDATE PROFILE\n{profile_text}{scope_block}{seen_block}\n\n"
         f"CANDIDATE JOBS ({len(candidates)} jobs, pre-ranked by semantic similarity)\n\n"
         f"{jobs}\n\n"
         f"Return up to {FINAL_LIMIT} jobs that are a realistic next step for this "
@@ -157,6 +179,7 @@ def rank_candidates(
     candidates: list[dict[str, Any]],
     api_key: str | None = None,
     scope: str = "",
+    seen: list[dict[str, Any]] | None = None,
 ) -> list[dict[str, Any]] | None:
     if not candidates:
         return []
@@ -171,7 +194,7 @@ def rank_candidates(
         # closed"), silently dropping every ranking to the similarity fallback.
         interaction = get_client(api_key).interactions.create(
             model=settings.GEMINI_MODEL,
-            input=build_prompt(profile_text, candidates, scope),
+            input=build_prompt(profile_text, candidates, scope, seen),
             system_instruction=SYSTEM_INSTRUCTION,
             response_format={
                 "type": "text",

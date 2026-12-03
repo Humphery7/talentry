@@ -119,18 +119,20 @@ def test_saved_recommendations_hide_jobs_applied_to_after_generation():
     assert "a.status <> 'cancelled'" in READ
 
 
-def test_candidates_guard_early_career_candidates_from_senior_roles():
+def test_candidates_do_not_hard_filter_on_seniority():
+    # Seniority belongs to the ranking prompt, where the model can weigh the
+    # whole profile. The similarity stage must not remove jobs by label alone.
     conn = FakeConn()
 
     _candidates(conn, uuid4(), None)
 
     sql = conn.cursor_obj.sql
     assert sql is not None
-    assert "p.years_experience < 3" in sql
-    assert "senior|staff|principal|lead|director|executive" in sql
+    assert "years_experience" not in sql
+    assert "seniority ~*" not in sql
 
 
-def test_profile_text_makes_the_career_stage_explicit():
+def test_profile_text_states_the_career_stage_without_hard_rules():
     text = _build_profile_text(
         {
             "headline": "Backend and AI engineer",
@@ -143,5 +145,5 @@ def test_profile_text_makes_the_career_stage_explicit():
     )
 
     assert "Years of experience: 2" in text
-    assert "early-career" in text
-    assert "Do not recommend senior" in text
+    assert "Career stage: early-career" in text
+    assert "Do not recommend" not in text
