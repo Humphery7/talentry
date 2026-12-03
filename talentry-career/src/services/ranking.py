@@ -191,26 +191,45 @@ def rank_candidates(
     if not api_key:
         raise MissingApiKey()
 
-    try:
-        # Reuse the cached client. A temporary `genai.Client(...)` is collected
-        # as soon as `.interactions` is read, and its __del__ closes the HTTP
-        # client mid-request ("Cannot send a request, as the client has been
-        # closed"), silently dropping every ranking to the similarity fallback.
-        interaction = get_client(api_key).interactions.create(
-            model=settings.RANKING_MODEL,
-            input=build_prompt(profile_text, candidates, scope, seen),
-            system_instruction=SYSTEM_INSTRUCTION,
-            response_format={
-                "type": "text",
-                "mime_type": "application/json",
-                "schema": RESPONSE_SCHEMA,
-            },
-            response_mime_type="application/json",
-            store=False,
+    prompt = build_prompt(profile_text, candidates, scope, seen)
+    models = list(
+        dict.fromkeys(
+            [settings.RANKING_MODEL]
+            + [
+                model.strip()
+                for model in settings.RANKING_FALLBACK_MODELS.split(",")
+                if model.strip()
+            ]
         )
-        payload = json.loads(interaction.output_text or "")
-    except Exception:
-        logger.exception("Could not rank jobs with the LLM")
+    )
+
+    payload: Any = None
+    for model in models:
+        try:
+            # Reuse the cached client. A temporary `genai.Client(...)` is
+            # collected as soon as `.interactions` is read, and its __del__
+            # closes the HTTP client mid-request ("Cannot send a request, as
+            # the client has been closed").
+            interaction = get_client(api_key).interactions.create(
+                model=model,
+                input=prompt,
+                system_instruction=SYSTEM_INSTRUCTION,
+                response_format={
+                    "type": "text",
+                    "mime_type": "application/json",
+                    "schema": RESPONSE_SCHEMA,
+                },
+                response_mime_type="application/json",
+                store=False,
+            )
+            payload = json.loads(interaction.output_text or "")
+            break
+        except Exception:
+            # A demand spike on one model should not fail the refresh while
+            # another capable model is available.
+            logger.exception("Could not rank jobs with %s", model)
+
+    if payload is None:
         return None
 
     # A malformed response must not look like "the model found no matches":

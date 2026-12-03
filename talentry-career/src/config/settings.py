@@ -22,6 +22,12 @@ class Settings(BaseSettings):
     # against many jobs, so it uses the full flash model rather than the lite
     # one. Other features keep GEMINI_MODEL.
     RANKING_MODEL: str = "gemini-3.5-flash"
+    # Tried in order when the preferred model is temporarily overloaded. The
+    # lite model is last so a demand spike degrades quality rather than failing
+    # the refresh outright.
+    RANKING_FALLBACK_MODELS: str = (
+        "gemini-3.6-flash,gemini-3.7-flash,gemini-3.5-flash-lite"
+    )
     # Interview prep should not read like a fixed template. Higher temperature
     # gives each attempt its own wording and question mix; the schema and the
     # retry still keep the output valid.

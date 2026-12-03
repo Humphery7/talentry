@@ -1,3 +1,4 @@
+import services.ranking as ranking
 from services.ranking import _normalize, build_prompt
 
 
@@ -56,6 +57,46 @@ def test_prompt_asks_for_ten_when_ten_realistic_matches_exist():
     assert "realistic next step" in prompt
     assert "Aim for 10" in prompt
     assert "Never pad" in prompt
+
+
+class _Interaction:
+    def __init__(self, text: str) -> None:
+        self.output_text = text
+
+
+class _Interactions:
+    def __init__(self) -> None:
+        self.models: list[str] = []
+
+    def create(self, **kwargs):
+        self.models.append(kwargs["model"])
+        if len(self.models) == 1:
+            raise RuntimeError("model overloaded")
+        return _Interaction(
+            '{"recommendations":[{"job_id":1,"score":90,"reason":"Good fit."}]}'
+        )
+
+
+class _Client:
+    def __init__(self) -> None:
+        self.interactions = _Interactions()
+
+
+def test_rank_candidates_falls_back_when_the_first_model_is_overloaded(monkeypatch):
+    client = _Client()
+    monkeypatch.setattr(ranking, "get_client", lambda _key: client)
+    monkeypatch.setattr(ranking.settings, "RANKING_MODEL", "first-model")
+    monkeypatch.setattr(
+        ranking.settings, "RANKING_FALLBACK_MODELS", "second-model"
+    )
+
+    ranked = ranking.rank_candidates(
+        "Profile", [_candidate(1)], api_key="key"
+    )
+
+    assert ranked is not None
+    assert ranked[0]["job"]["id"] == 1
+    assert client.interactions.models == ["first-model", "second-model"]
 
 
 def test_prompt_mentions_previously_shown_roles_only_when_they_are_back_in_the_pool():
