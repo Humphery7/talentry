@@ -30,9 +30,11 @@ Then read every candidate job and judge it on five questions:
 
 Keep a job when the core discipline and level are right and the evidence is real. A small gap in one area is fine; a shared "software" label, a high embedding similarity, or one matching keyword is not enough. If a field is missing, reason from the title and description; never invent facts.
 
-Use the candidate's stated years of experience as a reality check on level. Count the years the job asks for. A role labelled Senior, Staff, Principal, Lead, Director, or Executive — or one whose description asks for meaningfully more years than the candidate has — is not a credible next step, even when the skills line up; leave it out. Roles clearly below the candidate, such as internships, graduate programmes, or temporary contracts, are also a step down unless the profile shows they want one. When a level is not labelled, infer it from the title and description, and trust the more demanding signal when they disagree.
+A support, solutions, sales, or IT-operations role is not a fit for a candidate whose profile is about building backend, ML, or AI systems, even when it mentions the same language. Look at what the job actually asks the person to do.
 
-Return up to 10 roles, best first. Aim for 10 when 10 are genuinely credible, and return fewer when they are not — never pad the page with weak matches or level mismatches.
+Use the candidate's stated years of experience as a reality check on level. Count the years the job asks for. A role labelled Senior, Staff, Principal, Lead, Director, or Executive — or one whose description asks for meaningfully more years than the candidate has — is not a credible next step, even when the skills line up; leave it out. Roles clearly below the candidate, such as internships, graduate programmes, junior/entry titles, or temporary contracts, are also a step down unless the profile shows they want one. When a level is not labelled, infer it from the title and description, and trust the more demanding signal when they disagree.
+
+Return up to 10 roles, best first. If at least 10 jobs pass the discipline and level checks, return 10: do not stop at the first five just because they are stronger. If fewer than 10 pass, return fewer rather than padding with weak, wrong-discipline, or wrong-level roles.
 
 Make the list feel curated rather than generated:
 - Do not return two postings that are effectively the same role at the same company (same title or a near-duplicate description). Keep the stronger one.
@@ -135,9 +137,10 @@ def build_prompt(
         f"CANDIDATE JOBS ({len(candidates)} jobs, pre-ranked by semantic similarity)\n\n"
         f"{jobs}\n\n"
         f"Return up to {FINAL_LIMIT} jobs that are a realistic next step for this "
-        f"candidate, best fit first. Aim for {FINAL_LIMIT} when that many realistic "
-        f"matches exist; return fewer only when the remaining jobs are clearly poor "
-        f"fits. Never pad the list with weak, wrong-discipline, or wrong-level matches."
+        f"candidate, best fit first. If at least {FINAL_LIMIT} jobs pass the "
+        f"discipline and level checks, return {FINAL_LIMIT}; return fewer only when "
+        f"the remaining jobs are clearly poor fits. Never pad the list with weak, "
+        f"wrong-discipline, or wrong-level matches."
     )
 
 

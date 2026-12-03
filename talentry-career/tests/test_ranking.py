@@ -55,7 +55,7 @@ def test_prompt_asks_for_ten_when_ten_realistic_matches_exist():
     )
 
     assert "realistic next step" in prompt
-    assert "Aim for 10" in prompt
+    assert "pass the discipline and level checks" in prompt
     assert "Never pad" in prompt
 
 
