@@ -1,5 +1,6 @@
 import json
 import logging
+import re
 from typing import Any
 from uuid import UUID
 
@@ -12,6 +13,10 @@ from services.ranking import FINAL_LIMIT, rank_candidates
 logger = logging.getLogger(__name__)
 
 TOP_N = 150
+# Read a wider similarity window so near-duplicate postings can be dropped
+# without leaving the model with a thin or single-company pool.
+FETCH_N = TOP_N * 2
+MAX_PER_COMPANY = 3
 MAX_CV_TEXT = 8_000
 
 
@@ -199,6 +204,43 @@ def _previous(conn: psycopg.Connection, user_id: UUID) -> list[dict[str, Any]]:
         ]
 
 
+def _title_key(title: str) -> str:
+    return re.sub(r"[^a-z0-9]+", " ", (title or "").lower()).strip()
+
+
+def _diversify_candidates(
+    candidates: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """Drop near-duplicate postings so the model sees real options.
+
+    Crawls often produce several copies of the same role at one employer. That
+    is a similarity-stage artefact, not a useful choice for the candidate, and
+    it makes a shortlist look repetitive. Keep the strongest copy of each title
+    and cap how many roles one employer can contribute.
+    """
+    out: list[dict[str, Any]] = []
+    per_company: dict[str, int] = {}
+    seen_titles: set[tuple[str, str]] = set()
+
+    for candidate in candidates:
+        company = (candidate["company"] or "").strip().lower()
+        title = _title_key(candidate["title"])
+        title_key = (company, title)
+        if title_key in seen_titles:
+            continue
+        if company and per_company.get(company, 0) >= MAX_PER_COMPANY:
+            continue
+
+        seen_titles.add(title_key)
+        if company:
+            per_company[company] = per_company.get(company, 0) + 1
+        out.append(candidate)
+        if len(out) >= TOP_N:
+            break
+
+    return out
+
+
 def _candidates(
     conn: psycopg.Connection,
     user_id: UUID,
@@ -233,8 +275,10 @@ def _candidates(
         "{filters}", f"AND {conditions}" if conditions else ""
     )
     with conn.cursor(row_factory=dict_row) as cur:
-        cur.execute(sql, (*params, TOP_N, user_id))
-        return [_to_candidate(row) for row in cur.fetchall()]
+        cur.execute(sql, (*params, FETCH_N, user_id))
+        return _diversify_candidates(
+            [_to_candidate(row) for row in cur.fetchall()]
+        )
 
 
 def save_filters(

@@ -1,7 +1,12 @@
 from uuid import uuid4
 
 import routes.recommendations as routes
-from services.recommendations import READ, _build_profile_text, _candidates
+from services.recommendations import (
+    READ,
+    _build_profile_text,
+    _candidates,
+    _diversify_candidates,
+)
 
 
 class FakeCursor:
@@ -130,6 +135,27 @@ def test_candidates_do_not_hard_filter_on_seniority():
     assert sql is not None
     assert "years_experience" not in sql
     assert "seniority ~*" not in sql
+
+
+def _candidate(job_id: int, title: str, company: str) -> dict:
+    return {"id": job_id, "title": title, "company": company}
+
+
+def test_candidate_pool_drops_duplicate_postings_and_caps_one_employer():
+    candidates = [
+        _candidate(1, "Backend Engineer", "Esri"),
+        _candidate(2, "Backend Engineer", "Esri"),
+        _candidate(3, "Software Engineer II", "Esri"),
+        _candidate(4, "Software Engineer III", "Esri"),
+        _candidate(5, "Software Engineer IV", "Esri"),
+        _candidate(6, "ML Engineer", "Lassie"),
+        _candidate(7, "Backend Engineer", "Lassie"),
+    ]
+
+    kept = _diversify_candidates(candidates)
+
+    assert [item["id"] for item in kept] == [1, 3, 4, 6, 7]
+    assert sum(1 for item in kept if item["company"] == "Esri") == 3
 
 
 def test_profile_text_states_the_career_stage_without_hard_rules():
