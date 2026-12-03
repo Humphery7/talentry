@@ -28,7 +28,7 @@ Then read every candidate job and judge it on five questions:
 4. Trajectory: would taking this role build on their strengths and open better work later?
 5. Evidence: is there a concrete overlap to point to — a system they built, a technology they used, a domain they know?
 
-Keep a job only when all five hold. A shared "software" label, a high embedding similarity, or one matching keyword is not enough. If a field is missing, reason from the title and description; never invent facts.
+Keep a job when the core discipline and level are right and the evidence is real. A small gap in one area is fine; a shared "software" label, a high embedding similarity, or one matching keyword is not enough. If a field is missing, reason from the title and description; never invent facts.
 
 Use the candidate's stated years of experience as a reality check on level. Count the years the job asks for. A role labelled Senior, Staff, Principal, Lead, Director, or Executive — or one whose description asks for meaningfully more years than the candidate has — is not a credible next step, even when the skills line up; leave it out. Roles clearly below the candidate, such as internships, graduate programmes, or temporary contracts, are also a step down unless the profile shows they want one. When a level is not labelled, infer it from the title and description, and trust the more demanding signal when they disagree.
 
@@ -197,7 +197,7 @@ def rank_candidates(
         # client mid-request ("Cannot send a request, as the client has been
         # closed"), silently dropping every ranking to the similarity fallback.
         interaction = get_client(api_key).interactions.create(
-            model=settings.GEMINI_MODEL,
+            model=settings.RANKING_MODEL,
             input=build_prompt(profile_text, candidates, scope, seen),
             system_instruction=SYSTEM_INSTRUCTION,
             response_format={

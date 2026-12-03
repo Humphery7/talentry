@@ -18,6 +18,10 @@ class Settings(BaseSettings):
 
     app_name: str = "talentry-career 0.1v"
     GEMINI_MODEL: str = "gemini-3.5-flash-lite"
+    # Ranking is the one place where the model has to weigh a whole profile
+    # against many jobs, so it uses the full flash model rather than the lite
+    # one. Other features keep GEMINI_MODEL.
+    RANKING_MODEL: str = "gemini-3.5-flash"
     # Interview prep should not read like a fixed template. Higher temperature
     # gives each attempt its own wording and question mix; the schema and the
     # retry still keep the output valid.
