@@ -18,16 +18,13 @@ class Settings(BaseSettings):
 
     app_name: str = "talentry-career 0.1v"
     GEMINI_MODEL: str = "gemini-3.5-flash-lite"
-    # Ranking is the one place where the model has to weigh a whole profile
-    # against many jobs, so it uses the full flash model rather than the lite
-    # one. Other features keep GEMINI_MODEL.
-    RANKING_MODEL: str = "gemini-3.5-flash"
-    # Tried in order when the preferred model is temporarily overloaded. The
-    # lite model is last so a demand spike degrades quality rather than failing
-    # the refresh outright.
-    RANKING_FALLBACK_MODELS: str = (
-        "gemini-3.6-flash,gemini-3.7-flash,gemini-3.5-flash-lite"
-    )
+    # Ranking runs on the lite model: the full flash models are frequently
+    # under heavy demand and can take 90s+ to return a 503, which is worse for
+    # the user than a fast, reliable list. The prompt does the quality work.
+    RANKING_MODEL: str = "gemini-3.5-flash-lite"
+    # Optional comma-separated fallbacks for deployments that have capacity on
+    # another model. Empty by default so a demand spike cannot stall a refresh.
+    RANKING_FALLBACK_MODELS: str = ""
     # Interview prep should not read like a fixed template. Higher temperature
     # gives each attempt its own wording and question mix; the schema and the
     # retry still keep the output valid.
