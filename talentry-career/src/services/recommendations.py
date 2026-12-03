@@ -391,6 +391,7 @@ def refresh_recommendations(
             api_key=key,
             scope=job_filters.describe(user_filters),
             seen=previous,
+            years=profile["years_experience"],
         )
         if ranked is None:
             if user_id is not None:

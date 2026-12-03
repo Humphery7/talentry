@@ -61,7 +61,56 @@ def _strip_html(html: str) -> str:
     return re.sub(r"\s+", " ", text).strip()
 
 
-def _format_candidate(candidate: dict[str, Any], index: int) -> str:
+_ABOVE = re.compile(
+    r"(^|[^a-z])(senior|staff|principal|lead|director|executive|head)([^a-z]|$)",
+    re.I,
+)
+_ABOVE_STRICT = re.compile(
+    r"(^|[^a-z])(staff|principal|lead|director|executive|head)([^a-z]|$)",
+    re.I,
+)
+_BELOW = re.compile(
+    r"(^|[^a-z])(intern|internship|graduate|junior|entry|trainee|apprentice)([^a-z]|$)",
+    re.I,
+)
+_TEMPORARY = re.compile(
+    r"(^|[^a-z])(temporary|contract|freelance)([^a-z]|$)", re.I
+)
+
+
+def _level_note(candidate: dict[str, Any], years: int | None) -> str | None:
+    """A plain-language hint, not a filter, so the model can weigh level."""
+    if years is None:
+        return None
+
+    text = " ".join(
+        str(candidate.get(key) or "")
+        for key in ("title", "seniority", "employment_type")
+    )
+    if years < 3:
+        above = _ABOVE.search(text)
+    elif years < 6:
+        above = _ABOVE_STRICT.search(text)
+    else:
+        above = None
+    below = _BELOW.search(text) or _TEMPORARY.search(text)
+
+    if above:
+        return (
+            f"Level: looks above the candidate's {years} years; include only if "
+            "the description shows a smaller scope."
+        )
+    if below and years >= 2:
+        return (
+            f"Level: looks below the candidate's {years} years; include only if "
+            "the description shows more scope."
+        )
+    return "Level: matches the candidate's experience."
+
+
+def _format_candidate(
+    candidate: dict[str, Any], index: int, years: int | None = None
+) -> str:
     locations = ", ".join(candidate["locations"]) or "Unspecified"
     technologies = ", ".join(candidate["technologies"]) or "Unspecified"
     lines = [
@@ -76,6 +125,9 @@ def _format_candidate(candidate: dict[str, Any], index: int) -> str:
         f"Technologies: {technologies}",
         f"Semantic similarity: {candidate['similarity']:.3f}",
     ]
+    level = _level_note(candidate, years)
+    if level:
+        lines.append(level)
     description = _strip_html(candidate["description"] or "")
     if description:
         lines.append(f"Description: {description[:MAX_DESCRIPTION]}")
@@ -87,9 +139,10 @@ def build_prompt(
     candidates: list[dict[str, Any]],
     scope: str = "",
     seen: list[dict[str, Any]] | None = None,
+    years: int | None = None,
 ) -> str:
     jobs = "\n\n".join(
-        _format_candidate(candidate, index)
+        _format_candidate(candidate, index, years)
         for index, candidate in enumerate(candidates, start=1)
     )
     scope_block = f"\n\nSCOPE\n{scope}" if scope else ""
@@ -115,6 +168,8 @@ def build_prompt(
     return (
         f"CANDIDATE PROFILE\n{profile_text}{scope_block}{seen_block}\n\n"
         f"CANDIDATE JOBS ({len(candidates)} jobs, pre-ranked by semantic similarity)\n\n"
+        f"Each job includes a Level line. Treat an 'above' or 'below' note as a "
+        f"strong warning unless the description clearly contradicts it.\n\n"
         f"{jobs}\n\n"
         f"Return up to {FINAL_LIMIT} jobs that are a realistic next step for this "
         f"candidate, best fit first. If at least {FINAL_LIMIT} jobs pass the "
@@ -167,6 +222,7 @@ def rank_candidates(
     api_key: str | None = None,
     scope: str = "",
     seen: list[dict[str, Any]] | None = None,
+    years: int | None = None,
 ) -> list[dict[str, Any]] | None:
     if not candidates:
         return []
@@ -174,7 +230,7 @@ def rank_candidates(
     if not api_key:
         raise MissingApiKey()
 
-    prompt = build_prompt(profile_text, candidates, scope, seen)
+    prompt = build_prompt(profile_text, candidates, scope, seen, years)
     models = list(
         dict.fromkeys(
             [settings.RANKING_MODEL]

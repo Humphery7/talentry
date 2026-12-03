@@ -1,5 +1,5 @@
 import services.ranking as ranking
-from services.ranking import _normalize, build_prompt
+from services.ranking import _level_note, _normalize, build_prompt
 
 
 def _candidate(job_id: int, title: str = "Backend Engineer") -> dict:
@@ -16,6 +16,25 @@ def _candidate(job_id: int, title: str = "Backend Engineer") -> dict:
         "similarity": 0.8,
         "description": "Build APIs.",
     }
+
+
+def test_level_note_flags_roles_above_or_below_the_candidate():
+    assert "above" in _level_note(
+        {**_candidate(1, "Senior Backend Engineer"), "seniority": "senior"}, 2
+    )
+    assert "below" in _level_note(
+        {**_candidate(1, "Junior Backend Engineer"), "seniority": "entry"}, 2
+    )
+    assert "matches" in _level_note(
+        {**_candidate(1, "Backend Engineer"), "seniority": "mid"}, 2
+    )
+    # Senior is fine at five years; staff is still above.
+    assert "matches" in _level_note(
+        {**_candidate(1, "Senior Backend Engineer"), "seniority": "senior"}, 5
+    )
+    assert "above" in _level_note(
+        {**_candidate(1, "Staff Backend Engineer"), "seniority": "staff"}, 5
+    )
 
 
 def test_normalize_keeps_only_known_jobs_and_caps_the_list():
