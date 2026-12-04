@@ -467,6 +467,62 @@ def _code_is_complete(state: dict[str, Any] | None, value: str) -> bool:
     return state.get("submit_disabled") is not True
 
 
+# React and other client-side frameworks render a server-side form first and
+# then replace it once their JavaScript hydrates. Stamping ids on those
+# short-lived nodes makes every immediate action fail with "no longer on the
+# page". Wait for the DOM to stop changing before inspecting, capped so a page
+# with a constant animation cannot stall the run.
+DOM_QUIET_JS = r"""
+() => new Promise((resolve) => {
+  const quietMs = 300;
+  const limitMs = 1500;
+  let timer = null;
+  let done = false;
+  const finish = () => {
+    if (done) return;
+    done = true;
+    observer.disconnect();
+    clearTimeout(limit);
+    clearTimeout(timer);
+    resolve(true);
+  };
+  const reset = () => {
+    if (done) return;
+    clearTimeout(timer);
+    timer = setTimeout(finish, quietMs);
+  };
+  const observer = new MutationObserver(reset);
+  const limit = setTimeout(finish, limitMs);
+  observer.observe(document.documentElement, {
+    childList: true,
+    subtree: true,
+  });
+  reset();
+})
+"""
+
+
+def _element_identity(info: ElementInfo) -> tuple[object, ...]:
+    """What makes two inspections describe the same control.
+
+    Client-side re-renders replace the node (and with it our data attribute)
+    but keep the control's name, label and type. Matching on those lets a
+    stale id be moved to the new node instead of failing the fill.
+    """
+    def clean(value: str | None) -> str:
+        return re.sub(r"\s+", " ", (value or "")).strip().lower()
+
+    return (
+        info.frame_index,
+        info.tag,
+        clean(info.type),
+        clean(info.name),
+        clean(info.autocomplete),
+        clean(info.label),
+        clean(info.placeholder),
+    )
+
+
 class PageTools:
     """Actions an agent can take on one Playwright page."""
 
@@ -491,6 +547,10 @@ class PageTools:
                 "domcontentloaded",
                 timeout=inspect_timeout,
             )
+        except PlaywrightError:
+            pass
+        try:
+            await self.page.evaluate(DOM_QUIET_JS)
         except PlaywrightError:
             pass
 
@@ -1252,13 +1312,78 @@ class PageTools:
         self,
         element_id: str,
     ) -> tuple[Locator, ElementInfo | None]:
-        locator, info = self._resolve(element_id)
-        if await locator.count() == 0:
-            raise ToolError(
-                f"Element '{element_id}' is no longer on the page. "
-                "Call inspect_page again."
+        try:
+            locator, info = self._resolve(element_id)
+            if await locator.count() > 0:
+                return locator, info
+        except ToolError:
+            info = self._elements.get(element_id)
+            if info is None:
+                raise
+        if info is not None and await self._restore_element(element_id, info):
+            locator, info = self._resolve(element_id)
+            if await locator.count() > 0:
+                return locator, info
+        raise ToolError(
+            f"Element '{element_id}' is no longer on the page. "
+            "Call inspect_page again."
+        )
+
+    async def _restore_element(
+        self,
+        element_id: str,
+        info: ElementInfo,
+    ) -> bool:
+        """Move a stale id onto the same control after a client-side redraw.
+
+        Hydration and React state changes replace the input node, which takes
+        the id with it even though the visible field is the same. Re-inspect,
+        match by name/label/type (and position when labels repeat, like two
+        "Attach" slots), then put the old id on the replacement.
+        """
+        key = _element_identity(info)
+        peers = [
+            element.id
+            for element in self._elements.values()
+            if _element_identity(element) == key
+        ]
+        if element_id not in peers:
+            return False
+        position = peers.index(element_id)
+        try:
+            inspection = await self.inspect_page()
+        except (ToolError, PlaywrightError):
+            return False
+        matches = [
+            element
+            for element in inspection.elements
+            if _element_identity(element) == key
+        ]
+        if not matches:
+            return False
+        replacement = matches[position] if position < len(matches) else matches[0]
+        if replacement.id == element_id:
+            return True
+        if replacement.frame_index >= len(self.page.frames):
+            return False
+        frame = self.page.frames[replacement.frame_index]
+        locator = frame.locator(
+            f'[data-talentry-id="{replacement.id}"]'
+        ).first
+        try:
+            await locator.evaluate(
+                "(el, id) => el.setAttribute('data-talentry-id', id)",
+                element_id,
             )
-        return locator, info
+        except PlaywrightError:
+            return False
+        self._element_frames.pop(replacement.id, None)
+        self._elements.pop(replacement.id, None)
+        self._element_frames[element_id] = replacement.frame_index
+        self._elements[element_id] = replacement.model_copy(
+            update={"id": element_id}
+        )
+        return True
 
     def _label(self, info: ElementInfo | None, element_id: str) -> str:
         if info is None:

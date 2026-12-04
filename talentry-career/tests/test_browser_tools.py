@@ -267,6 +267,68 @@ def test_browser_tools(tmp_path: Path) -> None:
     asyncio.run(_exercise(tmp_path))
 
 
+REDRAW_HTML = """
+<!doctype html>
+<html>
+  <body>
+    <form>
+      <label for="first">First Name</label>
+      <input id="first" name="first_name" autocomplete="given-name">
+      <label for="last">Last Name</label>
+      <input id="last" name="last_name" autocomplete="family-name">
+    </form>
+  </body>
+</html>
+"""
+
+
+async def _fill_after_a_redraw() -> None:
+    session = BrowserSession(headless=True, channel=CHANNEL)
+    try:
+        await session.start()
+    except PlaywrightError as exc:
+        message = str(exc)
+        if (
+            "Executable doesn't exist" in message
+            or "does not support" in message
+            or "missing dependencies" in message
+            or "is not found" in message
+        ):
+            pytest.skip(f"Playwright browser unavailable: {message}")
+        raise
+
+    try:
+        page = session.page
+        await page.set_content(REDRAW_HTML)
+        tools = session.tools
+        inspection = await tools.inspect_page()
+        first = find(inspection, name="first_name")
+
+        # A client-side framework replaces the node after the page was read,
+        # which is what makes the form look like it vanished mid-run.
+        await page.evaluate(
+            """() => {
+                const old = document.getElementById('first');
+                old.replaceWith(old.cloneNode(true));
+            }"""
+        )
+
+        result = await tools.fill_field(first.id, "Ada")
+        assert result.ok, result.message
+        assert await page.locator("#first").input_value() == "Ada"
+
+        # The restored id still names the same control for the next action.
+        result = await tools.fill_field(first.id, "Grace")
+        assert result.ok, result.message
+        assert await page.locator("#first").input_value() == "Grace"
+    finally:
+        await session.close()
+
+
+def test_a_field_replaced_by_a_redraw_is_filled() -> None:
+    asyncio.run(_fill_after_a_redraw())
+
+
 SLOW_COMBOBOX_HTML = """
 <!doctype html>
 <html>
