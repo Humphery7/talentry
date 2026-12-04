@@ -535,8 +535,18 @@ class PageTools:
         self._last_inspection: PageInspection | None = None
         self._allow_submit = False
 
-    async def inspect_page(self) -> PageInspection:
-        """Return the visible interactive elements and text on the page."""
+    async def inspect_page(
+        self,
+        *,
+        settle: bool = True,
+        settle_frame: int | None = None,
+    ) -> PageInspection:
+        """Return the visible interactive elements and text on the page.
+
+        ``settle_frame`` limits the hydration wait to one frame. Recovering a
+        single stale control does not need to wait on every ad and analytics
+        iframe on the page.
+        """
         if self.page.is_closed():
             raise ToolError("The page is closed.")
         inspect_timeout = (
@@ -547,10 +557,6 @@ class PageTools:
                 "domcontentloaded",
                 timeout=inspect_timeout,
             )
-        except PlaywrightError:
-            pass
-        try:
-            await self.page.evaluate(DOM_QUIET_JS)
         except PlaywrightError:
             pass
 
@@ -566,6 +572,15 @@ class PageTools:
         signals = PageSignals()
 
         for index, frame in enumerate(self.page.frames):
+            try:
+                # The application form often lives in an iframe (Greenhouse
+                # embedded on the employer's site), and that frame hydrates
+                # later than the page around it. Wait for each frame's DOM to
+                # settle before stamping ids on its nodes.
+                if settle and (settle_frame is None or settle_frame == index):
+                    await frame.evaluate(DOM_QUIET_JS)
+            except PlaywrightError:
+                pass
             try:
                 data = await frame.evaluate(
                     INSPECT_JS,
@@ -896,10 +911,32 @@ class PageTools:
         except (ToolError, PlaywrightError):
             return []
 
-    async def _listbox_open(self, frame: Any) -> bool:
+    async def _dropdown_open(
+        self,
+        frame: Any,
+        locator: Locator,
+    ) -> bool:
+        """True when *this* control's menu is open.
+
+        A page can have several dropdowns, and a failed pick can leave the
+        previous one open. Asking whether *any* listbox is visible then reads
+        the wrong choices for the next field, so check this control's own
+        expanded state and its aria-controls target.
+        """
+        try:
+            if await locator.get_attribute("aria-expanded", timeout=500) == "true":
+                return True
+        except PlaywrightError:
+            pass
+        try:
+            controls = await locator.get_attribute("aria-controls", timeout=500)
+        except PlaywrightError:
+            return False
+        if not controls:
+            return False
         try:
             return bool(
-                await frame.locator('[role="listbox"]:visible').count()
+                await frame.locator(f'[id="{controls}"]:visible').count()
             )
         except PlaywrightError:
             return False
@@ -914,75 +951,181 @@ class PageTools:
         short click, then a forced click, and check for a visible listbox
         after each attempt so a slow page is not mistaken for an empty menu.
         """
-        if await self._listbox_open(frame):
+        if await self._dropdown_open(frame, locator):
             return
-        click_timeout = min(self.timeout_ms or 3_000, 3_000)
-        for attempt in range(3):
-            if attempt == 0:
-                with suppress(PlaywrightError):
-                    await locator.focus(timeout=2_000)
-                with suppress(PlaywrightError):
-                    await locator.press("ArrowDown", timeout=2_000)
-            else:
-                with suppress(PlaywrightError):
-                    await locator.click(
-                        timeout=click_timeout,
-                        force=attempt > 1,
-                    )
-            for _ in range(6):
-                if await self._listbox_open(frame):
+        # The keyboard is the fast path, but right after hydration the widget
+        # may not have attached its key handler yet and ignore the first press.
+        # Retry the press a few times before spending seconds on a click that
+        # a React Select control will intercept anyway.
+        for _ in range(3):
+            with suppress(PlaywrightError):
+                await locator.focus(timeout=1_000)
+            with suppress(PlaywrightError):
+                await locator.press("ArrowDown", timeout=1_000)
+            for _ in range(4):
+                if await self._dropdown_open(frame, locator):
                     return
-                await self.page.wait_for_timeout(200)
-            if attempt < 2:
-                with suppress(PlaywrightError):
-                    await locator.press("Escape", timeout=1_000)
-                await self.page.wait_for_timeout(100)
+                await self.page.wait_for_timeout(150)
+        for force in (False, True):
+            with suppress(PlaywrightError):
+                await locator.click(timeout=1_500, force=force)
+            for _ in range(3):
+                if await self._dropdown_open(frame, locator):
+                    return
+                await self.page.wait_for_timeout(150)
 
-    async def _choices(self, frame: Any, locator: Locator) -> list[str]:
-        """The visible options of the dropdown that `locator` opens."""
-        controls = await locator.get_attribute("aria-controls")
+    async def _choices(
+        self,
+        frame: Any,
+        locator: Locator,
+        *,
+        settle_ms: int = 800,
+    ) -> list[str]:
+        """The visible options of the dropdown that `locator` opens.
+
+        A long list is virtualised, so only the rows near the scroll position
+        exist in the DOM, and a city lookup fills its menu a moment after it
+        opens. Read for a short while before deciding the menu is empty; the
+        text the caller typed narrows the list to the wanted row.
+        """
+        controls = await locator.get_attribute("aria-controls", timeout=500)
         box = (
             frame.locator(f'[id="{controls}"]')
             if controls
             else frame.locator('[role="listbox"]:visible').last
         )
         try:
-            await box.wait_for(state="visible", timeout=3_000)
+            await box.wait_for(state="visible", timeout=1_000)
         except PlaywrightError:
             return []
         items = box.locator('[role="option"]')
-        choices: list[str] = []
-        for index in range(await items.count()):
-            item = items.nth(index)
+        attempts = max(1, settle_ms // 100)
+        for _ in range(attempts):
+            choices: list[str] = []
             try:
-                if not await item.is_visible():
-                    continue
-                text = (await item.inner_text()).strip()
+                count = await items.count()
             except PlaywrightError:
-                continue
-            if text and text not in choices:
-                choices.append(text)
-        return choices
+                count = 0
+            for index in range(count):
+                item = items.nth(index)
+                try:
+                    if not await item.is_visible():
+                        continue
+                    text = (await item.inner_text(timeout=300)).strip()
+                except PlaywrightError:
+                    continue
+                if text and text not in choices:
+                    choices.append(text)
+            if choices:
+                return choices
+            await self.page.wait_for_timeout(100)
+        return []
+
+    async def _type_query(self, locator: Locator, option: str) -> bool:
+        """Type the search text into a searchable dropdown."""
+        query = _search_query(option) or option
+        try:
+            await locator.fill("", timeout=2_000)
+            await locator.fill(query, timeout=2_000)
+        except PlaywrightError:
+            try:
+                await locator.press_sequentially(query, delay=20, timeout=3_000)
+            except PlaywrightError:
+                return False
+        await self.page.wait_for_timeout(400)
+        return True
+
+    @staticmethod
+    def _is_first_choice(choices: list[str], match: str) -> bool:
+        if not choices:
+            return False
+        first = _normalized(choices[0])
+        target = _normalized(match)
+        return bool(
+            first == target
+            or first.startswith(target)
+            or target.startswith(first)
+        )
+
+    async def _pick_with_keyboard(
+        self,
+        frame: Any,
+        locator: Locator,
+        match: str,
+        option: str,
+    ) -> bool:
+        """Narrow a searchable dropdown and choose with Enter.
+
+        Large country lists re-render while Playwright walks them, which makes
+        the matched option detach before it can be clicked. Typing the search
+        term and pressing Enter is what a person does and skips that race.
+        """
+        if not await self._type_query(locator, option):
+            return False
+        choices = await self._choices(frame, locator)
+        if not self._is_first_choice(choices, match):
+            # The search term did not put the wanted option first; selecting
+            # blindly would answer with a different country or city.
+            return False
+        try:
+            await locator.press("Enter", timeout=2_000)
+        except PlaywrightError:
+            return False
+        await self.page.wait_for_timeout(200)
+        if not await self._dropdown_open(frame, locator):
+            return True
+        # A multi-select keeps its menu open after adding a choice. If the
+        # wanted row is now selected, the Enter worked; clicking it again
+        # would remove it.
+        try:
+            controls = await locator.get_attribute("aria-controls", timeout=500)
+            if controls:
+                selected = frame.locator(
+                    f'[id="{controls}"] [role="option"][aria-selected="true"]'
+                )
+                for index in range(await selected.count()):
+                    text = await selected.nth(index).inner_text(timeout=300)
+                    if _normalized(text) == _normalized(match):
+                        return True
+        except PlaywrightError:
+            pass
+        return False
 
     async def _click_choice(self, frame: Any, match: str) -> None:
-        target = _normalized(match)
-        options = frame.locator('[role="option"]')
-        for index in range(await options.count()):
-            item = options.nth(index)
-            try:
-                if not await item.is_visible():
-                    continue
-                if _normalized(await item.inner_text()) == target:
-                    await item.click(timeout=self.timeout_ms)
-                    return
-            except PlaywrightError:
-                continue
-        raise ToolError(
-            f"Option '{match}' disappeared before it could be clicked."
+        clicked = await frame.evaluate(
+            """(wanted) => {
+                const clean = (value) => (value || '')
+                    .toLowerCase()
+                    .replace(/[^\\w\\s]/g, ' ')
+                    .replace(/\\s+/g, ' ')
+                    .trim();
+                const options = Array.from(
+                    document.querySelectorAll('[role="option"]')
+                );
+                const target = options.find(
+                    (option) => clean(option.innerText) === wanted
+                );
+                if (!target) return false;
+                target.scrollIntoView({ block: 'nearest' });
+                for (const type of ['mousedown', 'mouseup', 'click']) {
+                    target.dispatchEvent(new MouseEvent(type, {
+                        bubbles: true,
+                        cancelable: true,
+                        view: window,
+                    }));
+                }
+                return true;
+            }""",
+            _normalized(match),
         )
+        if not clicked:
+            raise ToolError(
+                f"Option '{match}' disappeared before it could be clicked."
+            )
 
     async def select_combobox(self, element_id: str, option: str) -> ActionResult:
         """Pick an option in a custom dropdown by its text, not its DOM id."""
+        opened: tuple[Any, Locator] | None = None
         try:
             locator, info = await self._require_element(element_id)
             label = self._label(info, element_id)
@@ -990,22 +1133,27 @@ class PageTools:
             self._require_enabled(info, label)
             frame = self.page.frames[self._element_frames[element_id]]
             await self._open_dropdown(frame, locator)
+            opened = (frame, locator)
 
             full = await self._choices(frame, locator)
-            choices = full
-            match = _match_choice(choices, option)
+            match = _match_choice(full, option)
             if match is None:
-                query = _search_query(option)
-                if query and _normalized(query) != _normalized(option):
-                    try:
-                        await locator.fill(query, timeout=2_000)
-                    except PlaywrightError:
-                        await locator.press_sequentially(query, delay=20)
-                    await self.page.wait_for_timeout(500)
+                # A virtualised list only holds a window of rows, so a real
+                # option (Nigeria) can be missing from what is on screen.
+                # Typing the answer narrows the list to it, which is also what
+                # makes a type-to-search menu load its cities at all.
+                if await self._type_query(locator, option):
                     narrowed = await self._choices(frame, locator)
+                    if not narrowed and not await self._dropdown_open(
+                        frame, locator
+                    ):
+                        # Some widgets close on the first keystroke; reopen
+                        # with the text still in the box so it filters.
+                        await self._open_dropdown(frame, locator)
+                        narrowed = await self._choices(frame, locator)
                     if narrowed:
-                        choices = narrowed
-                    match = _match_choice(choices, option)
+                        full = narrowed
+                        match = _match_choice(full, option)
             if match is None:
                 if not full:
                     # Saying "available options: none" would blame the site
@@ -1020,13 +1168,26 @@ class PageTools:
                     f"Available options: {available}.",
                     full,
                 )
-            await self._click_choice(frame, match)
+            if not self._is_first_choice(full, match):
+                # The narrowed list holds the row but not at the top; the
+                # keyboard cannot know which one is wanted, so click it.
+                await self._click_choice(frame, match)
+            elif not await self._pick_with_keyboard(
+                frame, locator, match, option
+            ):
+                await self._click_choice(frame, match)
             return await self._success(
                 f"Selected '{match}' in '{label}'.",
                 element_id,
             )
         except (ToolError, PlaywrightError) as exc:
             return self._failure(element_id, exc)
+        finally:
+            if opened is not None:
+                # A menu left open makes the next dropdown look open too, and
+                # its choices would then be read from the wrong list.
+                with suppress(PlaywrightError):
+                    await opened[1].press("Escape", timeout=1_000)
 
     async def allow_submit(self) -> None:
         """Allow submit-like clicks for the rest of this page."""
@@ -1370,7 +1531,7 @@ class PageTools:
             return False
         position = peers.index(element_id)
         try:
-            inspection = await self.inspect_page()
+            inspection = await self.inspect_page(settle_frame=info.frame_index)
         except (ToolError, PlaywrightError):
             return False
         matches = [

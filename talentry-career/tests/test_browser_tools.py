@@ -459,6 +459,117 @@ def test_a_combobox_covered_by_an_overlay_opens_with_the_keyboard() -> None:
     asyncio.run(_open_a_covered_combobox())
 
 
+SEARCHABLE_COMBOBOX_HTML = """
+<!doctype html>
+<html>
+  <head><title>Application</title></head>
+  <body>
+    <label for="country">Country</label>
+    <input id="country" role="combobox" aria-expanded="false"
+      aria-controls="menu" autocomplete="off">
+    <div id="menu" role="listbox" style="display:none"></div>
+    <p>Selected: <span id="picked"></span></p>
+    <script>
+      const all = [
+        'Afghanistan +93', 'Albania +355', 'Algeria +213',
+        'Nigeria +234', 'Ghana +233',
+      ];
+      const input = document.getElementById('country');
+      const menu = document.getElementById('menu');
+      const picked = document.getElementById('picked');
+      let open = false;
+      const render = (filter) => {
+        menu.innerHTML = '';
+        const rows = all.filter((text) =>
+          !filter || text.toLowerCase().includes(filter.toLowerCase())
+        );
+        // Without a query the widget only mounts a window of rows, like a
+        // virtualised list; the rest appear once the answer is typed.
+        const shown = filter ? rows : rows.slice(0, 3);
+        for (const text of shown) {
+          const row = document.createElement('div');
+          row.setAttribute('role', 'option');
+          row.textContent = text;
+          row.addEventListener('mousedown', () => choose(text));
+          menu.appendChild(row);
+        }
+        menu.style.display = open ? 'block' : 'none';
+      };
+      const openMenu = () => {
+        open = true;
+        input.setAttribute('aria-expanded', 'true');
+        render(input.value);
+      };
+      const choose = (text) => {
+        picked.textContent = text;
+        input.value = text;
+        open = false;
+        input.setAttribute('aria-expanded', 'false');
+        menu.style.display = 'none';
+      };
+      input.addEventListener('keydown', (event) => {
+        if (event.key === 'ArrowDown' && !open) {
+          event.preventDefault();
+          openMenu();
+        } else if (event.key === 'Escape') {
+          open = false;
+          input.setAttribute('aria-expanded', 'false');
+          menu.style.display = 'none';
+        } else if (event.key === 'Enter' && open) {
+          event.preventDefault();
+          const first = menu.querySelector('[role="option"]');
+          if (first) choose(first.textContent);
+        }
+      });
+      input.addEventListener('input', () => {
+        if (!open) openMenu();
+        else render(input.value);
+      });
+      render('');
+    </script>
+  </body>
+</html>
+"""
+
+
+async def _pick_from_a_searchable_combobox() -> None:
+    session = BrowserSession(headless=True, channel=CHANNEL)
+    try:
+        await session.start()
+    except PlaywrightError as exc:
+        message = str(exc)
+        if (
+            "Executable doesn't exist" in message
+            or "does not support" in message
+            or "missing dependencies" in message
+            or "is not found" in message
+        ):
+            pytest.skip(f"Playwright browser unavailable: {message}")
+        raise
+
+    try:
+        page = session.page
+        await page.set_content(SEARCHABLE_COMBOBOX_HTML)
+        tools = session.tools
+        inspection = await tools.inspect_page()
+        target = find(inspection, role="combobox")
+
+        # The visible list is only a slice of the real choices, so the wanted
+        # country is absent until the answer is typed to narrow the list.
+        visible = await tools.combobox_options(target.id)
+        assert "Nigeria +234" not in visible
+
+        result = await tools.select_combobox(target.id, "Nigeria")
+        assert result.ok, result.message
+        assert await page.locator("#picked").inner_text() == "Nigeria +234"
+    finally:
+        await session.close()
+
+
+def test_a_virtualised_combobox_is_narrowed_by_typing() -> None:
+    asyncio.run(_pick_from_a_searchable_combobox())
+
+
 SEGMENTED_CODE_HTML = """
 <!doctype html>
 <html>
