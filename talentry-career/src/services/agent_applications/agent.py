@@ -1249,6 +1249,10 @@ class Agent:
             entry = self.fields.get(field.key)
             if entry and entry.status in DONE_STATUSES:
                 continue
+            if self.user_or_saved(field) is not None:
+                # The answer is already known, so reading the site's choices
+                # would only cost time before the same value is selected.
+                continue
             self._options[field.element_id] = await self.tools.combobox_options(
                 field.element_id
             )

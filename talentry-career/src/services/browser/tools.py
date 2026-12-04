@@ -896,28 +896,47 @@ class PageTools:
         except (ToolError, PlaywrightError):
             return []
 
-    async def _open_dropdown(self, frame: Any, locator: Locator) -> None:
-        """Click a custom dropdown until its menu is really open.
+    async def _listbox_open(self, frame: Any) -> bool:
+        try:
+            return bool(
+                await frame.locator('[role="listbox"]:visible').count()
+            )
+        except PlaywrightError:
+            return False
 
-        A React Select style widget ignores clicks until the page has
-        hydrated, and a click on an already-open menu closes it again. Check
-        for a visible listbox after each click, so a slow page is not mistaken
-        for a dropdown with no choices.
+    async def _open_dropdown(self, frame: Any, locator: Locator) -> None:
+        """Open a custom dropdown without waiting out a click it will refuse.
+
+        A React Select style input often ignores or intercepts clicks (the
+        input is inside a control that handles the pointer), and Playwright's
+        click then spends its whole timeout before failing. Focusing the input
+        and pressing ArrowDown opens the same menu immediately. Fall back to a
+        short click, then a forced click, and check for a visible listbox
+        after each attempt so a slow page is not mistaken for an empty menu.
         """
+        if await self._listbox_open(frame):
+            return
+        click_timeout = min(self.timeout_ms or 3_000, 3_000)
         for attempt in range(3):
-            with suppress(PlaywrightError):
-                await locator.click(timeout=self.timeout_ms)
-            for _ in range(8):
-                try:
-                    if await frame.locator('[role="listbox"]:visible').count():
-                        return
-                except PlaywrightError:
-                    pass
-                await self.page.wait_for_timeout(250)
+            if attempt == 0:
+                with suppress(PlaywrightError):
+                    await locator.focus(timeout=2_000)
+                with suppress(PlaywrightError):
+                    await locator.press("ArrowDown", timeout=2_000)
+            else:
+                with suppress(PlaywrightError):
+                    await locator.click(
+                        timeout=click_timeout,
+                        force=attempt > 1,
+                    )
+            for _ in range(6):
+                if await self._listbox_open(frame):
+                    return
+                await self.page.wait_for_timeout(200)
             if attempt < 2:
                 with suppress(PlaywrightError):
                     await locator.press("Escape", timeout=1_000)
-                await self.page.wait_for_timeout(200)
+                await self.page.wait_for_timeout(100)
 
     async def _choices(self, frame: Any, locator: Locator) -> list[str]:
         """The visible options of the dropdown that `locator` opens."""

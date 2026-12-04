@@ -393,6 +393,72 @@ def test_a_combobox_that_ignores_the_first_click_still_opens() -> None:
     asyncio.run(_open_slow_combobox())
 
 
+COVERED_COMBOBOX_HTML = """
+<!doctype html>
+<html>
+  <head>
+    <style>
+      #cover { position: fixed; inset: 0; z-index: 10; }
+    </style>
+  </head>
+  <body>
+    <label for="country">Country</label>
+    <input id="country" role="combobox" aria-expanded="false"
+      aria-controls="menu" autocomplete="off">
+    <div id="menu" role="listbox" style="display:none">
+      <div role="option">Nigeria</div>
+      <div role="option">Ghana</div>
+    </div>
+    <div id="cover"></div>
+    <script>
+      const input = document.getElementById('country');
+      const menu = document.getElementById('menu');
+      input.addEventListener('keydown', (event) => {
+        if (event.key !== 'ArrowDown' && event.key !== ' ') return;
+        event.preventDefault();
+        menu.style.display = 'block';
+        input.setAttribute('aria-expanded', 'true');
+      });
+    </script>
+  </body>
+</html>
+"""
+
+
+async def _open_a_covered_combobox() -> None:
+    session = BrowserSession(headless=True, channel=CHANNEL)
+    try:
+        await session.start()
+    except PlaywrightError as exc:
+        message = str(exc)
+        if (
+            "Executable doesn't exist" in message
+            or "does not support" in message
+            or "missing dependencies" in message
+            or "is not found" in message
+        ):
+            pytest.skip(f"Playwright browser unavailable: {message}")
+        raise
+
+    try:
+        page = session.page
+        await page.set_content(COVERED_COMBOBOX_HTML)
+        tools = session.tools
+        inspection = await tools.inspect_page()
+        target = find(inspection, role="combobox")
+
+        # A click never lands (an overlay takes it), but the keyboard opens
+        # the menu the way a person would.
+        options = await tools.combobox_options(target.id)
+        assert options == ["Nigeria", "Ghana"]
+    finally:
+        await session.close()
+
+
+def test_a_combobox_covered_by_an_overlay_opens_with_the_keyboard() -> None:
+    asyncio.run(_open_a_covered_combobox())
+
+
 SEGMENTED_CODE_HTML = """
 <!doctype html>
 <html>
