@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import re
 from collections.abc import Sequence
@@ -535,6 +536,36 @@ class PageTools:
         self._last_inspection: PageInspection | None = None
         self._allow_submit = False
 
+    @staticmethod
+    async def _evaluate(
+        frame: Any,
+        script: str,
+        arg: Any = None,
+        *,
+        timeout_s: float = 4.0,
+    ) -> Any:
+        """Run script in a frame, giving up if the frame stops answering.
+
+        Playwright's evaluate has no timeout: a frame stuck in a long script
+        (or a hung ad renderer) would hang the whole inspection forever, which
+        is what makes an application sit in "preparing".
+        """
+        try:
+            if arg is None:
+                return await asyncio.wait_for(
+                    frame.evaluate(script), timeout=timeout_s
+                )
+            return await asyncio.wait_for(
+                frame.evaluate(script, arg), timeout=timeout_s
+            )
+        except asyncio.TimeoutError:
+            logger.warning(
+                "Frame %s did not respond within %.1fs; skipping it.",
+                getattr(frame, "url", "?"),
+                timeout_s,
+            )
+            return None
+
     async def inspect_page(
         self,
         *,
@@ -578,11 +609,14 @@ class PageTools:
                 # later than the page around it. Wait for each frame's DOM to
                 # settle before stamping ids on its nodes.
                 if settle and (settle_frame is None or settle_frame == index):
-                    await frame.evaluate(DOM_QUIET_JS)
+                    await self._evaluate(
+                        frame, DOM_QUIET_JS, timeout_s=3.0
+                    )
             except PlaywrightError:
                 pass
             try:
-                data = await frame.evaluate(
+                data = await self._evaluate(
+                    frame,
                     INSPECT_JS,
                     {
                         "token": self._id_token,
@@ -591,6 +625,7 @@ class PageTools:
                         "maxOptions": MAX_OPTIONS,
                         "maxText": MAX_TEXT if index == 0 else MAX_FRAME_TEXT,
                     },
+                    timeout_s=5.0,
                 )
             except PlaywrightError as exc:
                 logger.debug("Skipping frame %d: %s", index, exc)
