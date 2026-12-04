@@ -1230,6 +1230,9 @@ class Agent:
         # A retry that now succeeds must not leave the old failure text on the
         # field: it would read as if this fill had failed too.
         entry.note = None
+        # And an unanswered question saved by an earlier failed run is stale
+        # once the same field is filled.
+        self.clear_question(field)
 
     async def _ensure_options(self, observation: FormObservation) -> None:
         """Open each unanswered dropdown once so questions list real choices.

@@ -278,6 +278,27 @@ def test_a_successful_fill_clears_an_old_error_note() -> None:
     assert entry.note is None
 
 
+def test_filling_a_field_drops_a_stale_question_for_it() -> None:
+    value = agent()
+    country = field("country", "Country", kind="combobox", action="combobox")
+    value.attention = [
+        AttentionItem(
+            id="country-q",
+            kind="question",
+            field_key=country.key,
+            label="Country",
+            question="Which country should I select?",
+        )
+    ]
+    entry = value.entry(country, "Nigeria", "user", "user")
+    value.fields[country.key] = entry
+
+    asyncio.run(value.apply_entry(country, entry))
+
+    assert value.tools.calls == [("combobox", "country", "Nigeria")]
+    assert value.pending() == []
+
+
 def test_different_value_is_not_adopted() -> None:
     value = agent()
     location = field("loc", "Current location")
