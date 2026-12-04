@@ -1227,6 +1227,9 @@ class Agent:
         if not result.ok:
             raise ActionError(result.message, result.options)
         self.applied.add(field.key)
+        # A retry that now succeeds must not leave the old failure text on the
+        # field: it would read as if this fill had failed too.
+        entry.note = None
 
     async def _ensure_options(self, observation: FormObservation) -> None:
         """Open each unanswered dropdown once so questions list real choices.

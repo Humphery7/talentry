@@ -260,6 +260,24 @@ def test_site_reformatted_value_is_kept() -> None:
     assert value.warnings
 
 
+def test_a_successful_fill_clears_an_old_error_note() -> None:
+    value = agent()
+    name = field("name", "Full name", required=True)
+    entry = value.entry(
+        name,
+        "Ada Lovelace",
+        "user",
+        "user",
+        note="Element 'talentry-x-f0-4' is no longer on the page.",
+    )
+    value.fields[name.key] = entry
+
+    asyncio.run(value.apply_entry(name, entry))
+
+    assert value.tools.calls == [("fill", "name", "Ada Lovelace")]
+    assert entry.note is None
+
+
 def test_different_value_is_not_adopted() -> None:
     value = agent()
     location = field("loc", "Current location")
