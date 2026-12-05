@@ -333,8 +333,8 @@ function CodePrompt({ item, busy, onSend }: {
       </p>
       <p className="m" style={{ margin: '0 0 12px' }}>
         Everything is already filled in on the employer’s page — paste the code and Talentry
-        will submit it for you. If the code is not entered within a few minutes the page is
-        closed and you can apply yourself instead.
+        will submit it for you. The page is held open for 15 minutes. If it expires, click
+        “Try again” and the employer will email a fresh code.
       </p>
       <form
         onSubmit={(event) => {
@@ -375,6 +375,7 @@ function Unconfirmed({ data, busy, act }: {
 }) {
   const outcome = data.result?.outcome
   const code = outcome === 'verification_code'
+  const codeTimeout = outcome === 'code_timeout'
   const notSent =
     outcome === 'form_still_present' ||
     outcome === 'code_timeout' ||
@@ -399,6 +400,12 @@ function Unconfirmed({ data, busy, act }: {
             <li>Open the employer’s page below.</li>
             <li>Enter the code they emailed you, then finish submitting.</li>
             <li>Once the employer confirms it, click “It went through”.</li>
+          </>
+        ) : codeTimeout ? (
+          <>
+            <li>Click “Try again” and keep your email open.</li>
+            <li>The employer emails a fresh code; paste it in Talentry to finish.</li>
+            <li>You have 15 minutes before the page closes again.</li>
           </>
         ) : notSent ? (
           <>
@@ -431,8 +438,10 @@ function Unconfirmed({ data, busy, act }: {
         <button className="chip" disabled={busy}
           onClick={() => void act('/retry', 'POST', { confirmNotSubmitted: true }, unreadable
             ? 'Only continue if you checked your email and the employer site and found NO confirmation. Retrying will submit the application again, which can create a duplicate. Continue?'
-            : 'Confirm you checked your email and the employer site and the application was NOT submitted?')}>
-          It didn’t, try again
+            : codeTimeout
+              ? 'Talentry will fill and submit this application again and the employer will email a fresh code. Keep your email open. Continue?'
+              : 'Confirm you checked your email and the employer site and the application was NOT submitted?')}>
+          {codeTimeout ? 'Try again' : 'It didn’t, try again'}
         </button>
       </div>
       <p className="m" style={{ margin: '12px 0 0' }}>

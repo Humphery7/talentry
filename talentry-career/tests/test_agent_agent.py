@@ -953,8 +953,8 @@ def test_read_outcome_closes_the_page_when_no_code_is_entered(
 
     assert asyncio.run(value.read_outcome()) == "unconfirmed"
     assert finished["result"]["outcome"] == "code_timeout"
-    assert "none was entered in time" in str(finished["error"])
-    assert "Copy my details" in str(finished["error"])
+    assert "security code was not entered" in str(finished["error"]).lower()
+    assert "Try again" in str(finished["error"])
 
 
 def test_read_outcome_says_the_form_was_not_accepted(monkeypatch) -> None:

@@ -2489,8 +2489,9 @@ class Agent:
                 self.app,
                 "awaiting_code",
                 "Security code needed",
-                "The employer emailed a code. Enter it in Talentry to finish "
-                "submitting this application.",
+                "The employer emailed a code. Open Talentry and paste it to "
+                "finish submitting — the employer’s page is being held open "
+                "for 15 minutes.",
             )
         except psycopg.Error:
             pass
@@ -2536,10 +2537,10 @@ class Agent:
             await self.session.screenshot_jpeg()
         ).decode("ascii")
         error = (
-            "Talentry waited for the security code but none was entered in "
-            "time, so nothing was submitted and the employer’s page was "
-            "closed. Open the employer’s page, fill the form again using "
-            "“Copy my details”, then submit it there."
+            "The security code was not entered before the page timed out, so "
+            "nothing was submitted. Click “Try again” and keep your email open: "
+            "the employer will email a fresh code, and you can paste it here to "
+            "finish."
         )
         store.finish(
             self.conn,

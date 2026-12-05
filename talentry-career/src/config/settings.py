@@ -49,8 +49,11 @@ class Settings(BaseSettings):
     AGENT_POLL_SECONDS: float = 5.0
     AGENT_STALE_MINUTES: int = 5
     # How long one worker may hold an employer page open waiting for the code
-    # the site emailed. The worker is busy for this long, so keep it short.
-    AGENT_CODE_WAIT_SECONDS: int = 180
+    # the site emailed. The page is the only thing the code can be typed into,
+    # so closing it early forces the candidate to redo the whole form. Three
+    # minutes was shorter than it takes to notice the notification, open the
+    # email and paste the code; fifteen gives a person time to act.
+    AGENT_CODE_WAIT_SECONDS: int = 900
     AGENT_CODE_POLL_SECONDS: float = 2.0
 
 
