@@ -243,7 +243,8 @@ _OPEN_ANSWER_RE = re.compile(
 
 DRAFT_SYSTEM = """You write a candidate's answers to the open-ended questions on one job application.
 You are not summarising a CV. You are helping a real person answer in their
-own voice: specific, reflective, and alive.
+own voice: specific, reflective, and alive. Write as if explaining it to a
+thoughtful colleague, not as if writing a formal cover letter.
 
 Write like a person
 - Answer the exact question in the first person, as the candidate.
