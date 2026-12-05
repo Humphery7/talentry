@@ -29,6 +29,108 @@ log = logging.getLogger("talentry.browser")
 # like "the site stopped responding" after the click had already gone through.
 SCREENSHOT_TIMEOUT_SECONDS = 8.0
 
+# Employer sites ask invisible reCAPTCHA/Cloudflare-style services to score
+# every visit. Playwright's bundled Chromium announces itself in ways a real
+# browser never does: "HeadlessChrome" in the User-Agent, navigator.webdriver
+# === true, no plugins, no window.chrome, and a SwiftShader (software) WebGL
+# renderer. A person on a home connection scores as human and sees no
+# challenge; the same form in that browser is scored as automation and
+# challenged. These patches make the automation surface match an ordinary
+# desktop Chrome. They do not solve a CAPTCHA that a person is actually shown;
+# they stop the agent being flagged before it gets that far.
+STEALTH_SCRIPT = r"""
+(() => {
+  const define = (obj, prop, value) => {
+    try {
+      Object.defineProperty(obj, prop, { get: () => value, configurable: true });
+    } catch (e) {}
+  };
+
+  try {
+    Object.defineProperty(Navigator.prototype, 'webdriver', {
+      get: () => false, configurable: true,
+    });
+  } catch (e) {}
+  try {
+    Object.defineProperty(navigator, 'webdriver', {
+      get: () => false, configurable: true,
+    });
+  } catch (e) {}
+
+  try {
+    if (!window.chrome) window.chrome = {};
+    if (!window.chrome.runtime) window.chrome.runtime = {};
+    if (!window.chrome.app) window.chrome.app = { isInstalled: false };
+    if (!window.chrome.csi) window.chrome.csi = function () { return {}; };
+    if (!window.chrome.loadTimes) window.chrome.loadTimes = function () { return {}; };
+  } catch (e) {}
+
+  try {
+    const makePlugin = (name, filename, desc) => {
+      const plugin = { name, filename, description: desc, length: 1 };
+      plugin[0] = {
+        type: 'application/pdf', suffixes: 'pdf',
+        description: desc, enabledPlugin: plugin,
+      };
+      return plugin;
+    };
+    const list = [
+      makePlugin('PDF Viewer', 'internal-pdf-viewer', 'Portable Document Format'),
+      makePlugin('Chrome PDF Viewer', 'internal-pdf-viewer', 'Portable Document Format'),
+      makePlugin('Chromium PDF Viewer', 'internal-pdf-viewer', 'Portable Document Format'),
+      makePlugin('Microsoft Edge PDF Viewer', 'internal-pdf-viewer', 'Portable Document Format'),
+      makePlugin('WebKit built-in PDF', 'internal-pdf-viewer', 'Portable Document Format'),
+    ];
+    list.item = (i) => list[i] || null;
+    list.namedItem = (n) => list.find((p) => p.name === n) || null;
+    Object.defineProperty(navigator, 'plugins', {
+      get: () => list, configurable: true,
+    });
+    const mimes = [{ type: 'application/pdf' }, { type: 'text/pdf' }];
+    mimes.item = (i) => mimes[i] || null;
+    mimes.namedItem = (n) => mimes.find((m) => m.type === n) || null;
+    Object.defineProperty(navigator, 'mimeTypes', {
+      get: () => mimes, configurable: true,
+    });
+  } catch (e) {}
+
+  define(navigator, 'languages', ['en-US', 'en']);
+  define(navigator, 'hardwareConcurrency', 8);
+  define(navigator, 'deviceMemory', 8);
+
+  try {
+    const patch = (proto) => {
+      if (!proto || !proto.getParameter) return;
+      const original = proto.getParameter;
+      proto.getParameter = function (p) {
+        if (p === 37445) return 'Intel Inc.';
+        if (p === 37446) return 'Intel Iris OpenGL Engine';
+        return original.call(this, p);
+      };
+    };
+    patch(window.WebGLRenderingContext && WebGLRenderingContext.prototype);
+    patch(window.WebGL2RenderingContext && WebGL2RenderingContext.prototype);
+  } catch (e) {}
+
+  try {
+    if (navigator.permissions && navigator.permissions.query) {
+      const original = navigator.permissions.query.bind(navigator.permissions);
+      navigator.permissions.query = (params) => {
+        if (params && params.name === 'notifications') {
+          return Promise.resolve({ state: 'prompt', onchange: null });
+        }
+        return original(params);
+      };
+    }
+  } catch (e) {}
+})();
+"""
+
+# The Oracle host is in Amsterdam (AS31898). A UTC clock on a Dutch IP is one
+# more small mismatch, so keep the timezone aligned with where the browser
+# actually is rather than the server's default.
+BROWSER_TIMEZONE = "Europe/Amsterdam"
+
 
 class BrowserSession:
     """One browser, one context, and one page for an application run."""
@@ -77,12 +179,25 @@ class BrowserSession:
                 headless=self.headless,
                 channel=self.channel,
                 slow_mo=self.slow_mo_ms,
+                # Without this, Chromium keeps the automation flag that makes
+                # navigator.webdriver true and trips bot checks.
+                args=["--disable-blink-features=AutomationControlled"],
+            )
+            # Match the User-Agent to the engine we are actually running while
+            # dropping the "HeadlessChrome" product token.
+            version = self._browser.version or "156.0.0.0"
+            user_agent = (
+                "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
+                f"(KHTML, like Gecko) Chrome/{version} Safari/537.36"
             )
             self._context = await self._browser.new_context(
                 viewport={"width": 1440, "height": 900},
                 locale="en-US",
+                timezone_id=BROWSER_TIMEZONE,
+                user_agent=user_agent,
                 storage_state=self.storage_state,
             )
+            await self._context.add_init_script(STEALTH_SCRIPT)
             await self._context.add_init_script(SUBMIT_GUARD_SCRIPT)
             self._context.set_default_timeout(self.timeout_ms)
             self._context.set_default_navigation_timeout(self.timeout_ms)

@@ -1,6 +1,15 @@
 import asyncio
+import os
+import sys
+
+import pytest
+from playwright.async_api import Error as PlaywrightError
 
 from services.browser import session as session_module
+
+CHANNEL = os.getenv("PLAYWRIGHT_CHANNEL") or (
+    "chrome" if sys.platform == "darwin" else None
+)
 
 
 class FakePage:
@@ -41,3 +50,42 @@ def test_a_broken_screenshot_is_not_fatal() -> None:
     session._page = BrokenPage()
 
     assert asyncio.run(session.screenshot_jpeg()) == b""
+
+
+async def _browser_does_not_advertise_automation() -> None:
+    session = session_module.BrowserSession(headless=True, channel=CHANNEL)
+    try:
+        await session.start()
+    except PlaywrightError as exc:
+        message = str(exc)
+        if (
+            "Executable doesn't exist" in message
+            or "does not support" in message
+            or "missing dependencies" in message
+            or "is not found" in message
+        ):
+            pytest.skip(f"Playwright browser unavailable: {message}")
+        raise
+    try:
+        info = await session.page.evaluate(
+            """() => ({
+              ua: navigator.userAgent,
+              webdriver: navigator.webdriver,
+              plugins: navigator.plugins.length,
+              hasChrome: typeof window.chrome !== 'undefined',
+            })"""
+        )
+        assert "HeadlessChrome" not in info["ua"]
+        assert info["webdriver"] is False
+        assert info["plugins"] > 0
+        assert info["hasChrome"] is True
+    finally:
+        await session.close()
+
+
+def test_browser_does_not_advertise_automation() -> None:
+    # Employer sites score the browser before showing a form. A UA that says
+    # "HeadlessChrome" and navigator.webdriver === true is what made ordinary
+    # forms come back as CAPTCHA challenges while the same form was fine in a
+    # person's browser.
+    asyncio.run(_browser_does_not_advertise_automation())
