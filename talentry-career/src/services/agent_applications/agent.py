@@ -649,40 +649,65 @@ class Agent:
             else:
                 self.fields.pop(key, None)
 
-    def drop_opaque_questions(
-        self, observation: FormObservation
+    def drop_stale_questions(
+        self,
+        observation: FormObservation,
+        *,
+        navigated: bool,
     ) -> None:
-        """Forget questions named after a widget instead of a question.
+        """Forget questions and answers that do not belong to this form.
 
-        Earlier runs labelled Lever's custom cards as "Cards[1Dd0…][ ]".
-        Now that the real question is readable, those entries neither match
-        the form nor make sense on screen. An unresolved field is asked
-        again below under its real label, so nothing needed is lost.
+        Earlier runs labelled Lever's custom cards as "Cards[1Dd0…][ ]" and
+        used section headings as questions. Now that the real question is
+        readable, those rows neither match the form nor make sense on screen.
+        An unresolved field is asked again below under its real label, so
+        nothing needed is lost.
+
+        On a single-page form every answer must belong to a visible field.
+        After a Next step earlier pages are gone from view but their answers
+        are still real, so only widget-named drafts are dropped there.
         """
         if not observation.fields:
             return
         keys = {field.key for field in observation.fields}
         labels = {
-            facts.normalize(field.label) for field in observation.fields
+            (facts.normalize(field.label), field.kind)
+            for field in observation.fields
         }
+        plain_labels = {label for label, _ in labels}
+
+        def stale(item: AttentionItem) -> bool:
+            if item.kind != "question":
+                return False
+            return (
+                item.field_key not in keys
+                and facts.normalize(item.label) not in plain_labels
+            )
+
         self.attention = [
             item
             for item in self.attention
             if not (
-                item.kind == "question"
-                and item.field_key not in keys
-                and facts.normalize(item.label) not in labels
-                and _opaque_label(item.label)
+                stale(item)
+                and (not navigated or _opaque_label(item.label))
             )
         ]
         for key, entry in list(self.fields.items()):
-            if key in keys or facts.normalize(entry.label) in labels:
+            if key in keys:
                 continue
-            # A draft or a failed fill is re-derived anyway; dropping it stops
-            # the same answer appearing twice under an old widget name.
-            if entry.status in {"draft", "failed"} and _opaque_label(
+            if (facts.normalize(entry.label), entry.kind) in labels:
+                continue
+            if not navigated and self._submit(observation) is not None:
+                # A single final page: this row is left over from an older
+                # labelling of the same form. Keeping it shows the answer
+                # twice. A stuck first step may still need later-step answers,
+                # and there is no submit button there, so those are kept.
+                self.fields.pop(key, None)
+            elif entry.status in {"draft", "failed"} and _opaque_label(
                 entry.label
             ):
+                # Multi-step: keep earlier pages, but a stale widget-named
+                # draft is regenerated anyway.
                 self.fields.pop(key, None)
 
     def _field_options(self, field: FormField) -> list[str] | None:
@@ -2021,7 +2046,7 @@ class Agent:
         observation = build_observation(inspection)
         self.check_blockers(observation)
         await self.settle(observation)
-        self.drop_opaque_questions(observation)
+        self.drop_stale_questions(observation, navigated=nexts > 0)
         self.checkpoint()
         return await self.finish_prepare(observation)
 

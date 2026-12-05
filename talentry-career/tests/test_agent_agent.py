@@ -230,7 +230,7 @@ def test_settle_fills_known_fields_and_leaves_choices_for_the_model() -> None:
     assert value.fields[country.key].status == "skipped"
 
 
-def test_old_widget_named_questions_are_dropped_once_labels_are_real() -> None:
+def test_stale_questions_and_answers_are_dropped_on_one_page() -> None:
     value = agent()
     essay = field(
         "essay",
@@ -243,6 +243,14 @@ def test_old_widget_named_questions_are_dropped_once_labels_are_real() -> None:
         title="Form",
         text="",
         fields=[essay],
+        buttons=[
+            FormButton(
+                element_id="submit",
+                text="Submit application",
+                kind="button",
+                is_submit=True,
+            )
+        ],
     )
     value.attention = [
         AttentionItem(
@@ -251,7 +259,14 @@ def test_old_widget_named_questions_are_dropped_once_labels_are_real() -> None:
             field_key="cards 1dd0c1f9 textarea",
             label="Cards[1Dd0C1F9 601C 48Db 8A75 8034E0676Ebf][ ]",
             question="What should I put here?",
-        )
+        ),
+        AttentionItem(
+            id="section",
+            kind="question",
+            field_key="some ground rules in vwgds:radio#3",
+            label="SOME GROUND RULES IN VWGDS",
+            question="What should I put here?",
+        ),
     ]
     value.fields["cards 1dd0c1f9 textarea"] = PlanField(
         label="Cards[1Dd0C1F9 601C 48Db 8A75 8034E0676Ebf][ ]",
@@ -261,11 +276,47 @@ def test_old_widget_named_questions_are_dropped_once_labels_are_real() -> None:
         source="draft",
         status="draft",
     )
+    value.fields["some ground rules in vwgds:radio#3"] = PlanField(
+        label="SOME GROUND RULES IN VWGDS",
+        kind="radio",
+        required=True,
+        value="Yes! ✅",
+        source="user",
+        status="user",
+    )
 
-    value.drop_opaque_questions(observation)
+    value.drop_stale_questions(observation, navigated=False)
 
     assert value.attention == []
-    assert "cards 1dd0c1f9 textarea" not in value.fields
+    assert value.fields == {}
+
+
+def test_an_answer_from_an_earlier_step_survives_navigation() -> None:
+    value = agent()
+    essay = field(
+        "essay",
+        "Why do you want to work here?",
+        kind="textarea",
+        required=True,
+    )
+    observation = FormObservation(
+        url="https://example.com",
+        title="Form",
+        text="",
+        fields=[essay],
+    )
+    value.fields["earlier:radio"] = PlanField(
+        label="Work authorization",
+        kind="radio",
+        required=True,
+        value="Yes",
+        source="user",
+        status="user",
+    )
+
+    value.drop_stale_questions(observation, navigated=True)
+
+    assert "earlier:radio" in value.fields
 
 
 def test_reasking_the_same_question_is_not_progress() -> None:
