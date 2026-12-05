@@ -397,16 +397,20 @@ function Unconfirmed({ data, busy, act }: {
   const unreadable = outcome === 'submit_unreadable'
   const title = code
     ? 'One step left: the employer’s security code'
-    : notSent
-      ? 'This one was not submitted'
-      : unreadable
-        ? 'Submit was clicked, but the result is unknown'
-        : 'Check whether this one went through'
+    : captcha
+      ? 'The employer asked Talentry for a CAPTCHA'
+      : notSent
+        ? 'Talentry did not submit this one'
+        : unreadable
+          ? 'Submit was clicked, but the result is unknown'
+          : 'Check whether this one went through'
   return (
     <div className="panel" role="status" style={{ marginTop: 16 }}>
       <b>{title}</b>
       <p style={{ margin: '8px 0' }}>
-        {data.error ?? 'Talentry could not tell what happened after the submit click.'}
+        {captcha
+          ? 'The employer’s bot protection showed Talentry a CAPTCHA challenge. You may not see one yourself — it can challenge an automated browser while a normal browser goes straight through.'
+          : data.error ?? 'Talentry could not tell what happened after the submit click.'}
       </p>
       <ol className="m" style={{ margin: '0 0 16px', paddingLeft: 20, display: 'grid', gap: 4 }}>
         {code ? (
@@ -423,8 +427,8 @@ function Unconfirmed({ data, busy, act }: {
           </>
         ) : captcha ? (
           <>
-            <li>This employer’s page uses a CAPTCHA, which Talentry cannot solve.</li>
-            <li>Open the employer’s page and finish it there — use “Copy my details” so you do not retype anything.</li>
+            <li>Open the employer’s page and submit it yourself — it may not ask you for a CAPTCHA.</li>
+            <li>When the employer confirms, click “It went through”.</li>
             <li>If you would rather not, use “Stop and remove application” below to clear it from your list.</li>
           </>
         ) : notSent ? (
