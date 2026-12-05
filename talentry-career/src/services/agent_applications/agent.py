@@ -447,6 +447,17 @@ def _match_option(options: list[Any], value: str) -> str | None:
     return None
 
 
+_OPAQUE_LABEL_RE = re.compile(
+    r"^\s*cards?\s*\[|^\s*(?:field|input|question)\s*\d+\s*$",
+    re.IGNORECASE,
+)
+
+
+def _opaque_label(label: str | None) -> bool:
+    """True for a field named after its widget, such as "Cards[1Dd0…][ ]"."""
+    return bool(label and _OPAQUE_LABEL_RE.search(label))
+
+
 def _dedupe_attention(items: list[AttentionItem]) -> list[AttentionItem]:
     """One item per field, even after several failed runs.
 
@@ -636,6 +647,42 @@ class Agent:
                 entry.status = "user"
                 entry.note = None
             else:
+                self.fields.pop(key, None)
+
+    def drop_opaque_questions(
+        self, observation: FormObservation
+    ) -> None:
+        """Forget questions named after a widget instead of a question.
+
+        Earlier runs labelled Lever's custom cards as "Cards[1Dd0…][ ]".
+        Now that the real question is readable, those entries neither match
+        the form nor make sense on screen. An unresolved field is asked
+        again below under its real label, so nothing needed is lost.
+        """
+        if not observation.fields:
+            return
+        keys = {field.key for field in observation.fields}
+        labels = {
+            facts.normalize(field.label) for field in observation.fields
+        }
+        self.attention = [
+            item
+            for item in self.attention
+            if not (
+                item.kind == "question"
+                and item.field_key not in keys
+                and facts.normalize(item.label) not in labels
+                and _opaque_label(item.label)
+            )
+        ]
+        for key, entry in list(self.fields.items()):
+            if key in keys or facts.normalize(entry.label) in labels:
+                continue
+            # A draft or a failed fill is re-derived anyway; dropping it stops
+            # the same answer appearing twice under an old widget name.
+            if entry.status in {"draft", "failed"} and _opaque_label(
+                entry.label
+            ):
                 self.fields.pop(key, None)
 
     def _field_options(self, field: FormField) -> list[str] | None:
@@ -1974,6 +2021,7 @@ class Agent:
         observation = build_observation(inspection)
         self.check_blockers(observation)
         await self.settle(observation)
+        self.drop_opaque_questions(observation)
         self.checkpoint()
         return await self.finish_prepare(observation)
 

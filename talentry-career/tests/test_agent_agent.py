@@ -11,7 +11,7 @@ from schemas.agent import (
     FormOption,
     PageSignals,
 )
-from schemas.agent_applications import AttentionItem
+from schemas.agent_applications import AttentionItem, PlanField
 from schemas.browser import ActionResult
 from services.agent_applications.agent import (
     Agent,
@@ -228,6 +228,44 @@ def test_settle_fills_known_fields_and_leaves_choices_for_the_model() -> None:
     assert feedback == []
     assert progressed is True
     assert value.fields[country.key].status == "skipped"
+
+
+def test_old_widget_named_questions_are_dropped_once_labels_are_real() -> None:
+    value = agent()
+    essay = field(
+        "essay",
+        "Why do you want to work at Palantir?",
+        kind="textarea",
+        required=True,
+    )
+    observation = FormObservation(
+        url="https://example.com",
+        title="Form",
+        text="",
+        fields=[essay],
+    )
+    value.attention = [
+        AttentionItem(
+            id="old",
+            kind="question",
+            field_key="cards 1dd0c1f9 textarea",
+            label="Cards[1Dd0C1F9 601C 48Db 8A75 8034E0676Ebf][ ]",
+            question="What should I put here?",
+        )
+    ]
+    value.fields["cards 1dd0c1f9 textarea"] = PlanField(
+        label="Cards[1Dd0C1F9 601C 48Db 8A75 8034E0676Ebf][ ]",
+        kind="textarea",
+        required=True,
+        value="An earlier draft",
+        source="draft",
+        status="draft",
+    )
+
+    value.drop_opaque_questions(observation)
+
+    assert value.attention == []
+    assert "cards 1dd0c1f9 textarea" not in value.fields
 
 
 def test_reasking_the_same_question_is_not_progress() -> None:
