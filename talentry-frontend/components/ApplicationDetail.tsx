@@ -375,11 +375,14 @@ function Unconfirmed({ data, busy, act }: {
 }) {
   const outcome = data.result?.outcome
   const code = outcome === 'verification_code'
-  const stillOpen = outcome === 'form_still_present'
+  const notSent =
+    outcome === 'form_still_present' ||
+    outcome === 'code_timeout' ||
+    outcome === 'captcha'
   const unreadable = outcome === 'submit_unreadable'
   const title = code
     ? 'One step left: the employer’s security code'
-    : stillOpen
+    : notSent
       ? 'This one was not submitted'
       : unreadable
         ? 'Submit was clicked, but the result is unknown'
@@ -397,7 +400,7 @@ function Unconfirmed({ data, busy, act }: {
             <li>Enter the code they emailed you, then finish submitting.</li>
             <li>Once the employer confirms it, click “It went through”.</li>
           </>
-        ) : stillOpen ? (
+        ) : notSent ? (
           <>
             <li>Open the employer’s page and submit the form there.</li>
             <li>When it confirms, click “It went through”.</li>
