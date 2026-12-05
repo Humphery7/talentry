@@ -579,7 +579,12 @@ class Agent:
     def pending(self) -> list[AttentionItem]:
         return [item for item in self.attention if item.answer is None]
 
-    def add_attention(self, item: AttentionItem) -> None:
+    def add_attention(self, item: AttentionItem) -> bool:
+        """Record an item, folding a duplicate into the one already shown.
+
+        Returns whether this added something new. The fill loop uses that to
+        tell a real step from re-asking the same question forever.
+        """
         for existing in self.attention:
             if existing.kind != item.kind:
                 continue
@@ -604,8 +609,9 @@ class Agent:
                     existing.why = item.why
                 if item.context and not existing.context:
                     existing.context = item.context
-                return
+                return False
         self.attention.append(item)
+        return True
 
     def _reset_failures(self) -> None:
         """A retry is a fresh attempt: old manual notes and failed fills go.
@@ -691,13 +697,14 @@ class Agent:
         category: str | None = None,
         options: list[str] | None = None,
         force: bool = False,
-    ) -> None:
+    ) -> bool:
+        """Put a question to the candidate; True when it was not already asked."""
         if not field.required and not force:
             self.fields[field.key] = self.entry(
                 field, "", "skip", "skipped", note=why
             )
-            return
-        self.add_attention(
+            return True
+        return self.add_attention(
             AttentionItem(
                 id=uuid4().hex[:12],
                 kind="question",
@@ -1666,24 +1673,32 @@ class Agent:
                     )
                     progressed = True
                 else:
-                    self.ask(
-                        field,
-                        action.why or "I need your answer for this field.",
-                        question=action.question,
+                    # Re-asking a question already on the screen is not
+                    # progress. Without this the loop kept calling the model
+                    # for dozens of steps while the same questions waited.
+                    progressed = (
+                        self.ask(
+                            field,
+                            action.why
+                            or "I need your answer for this field.",
+                            question=action.question,
+                        )
+                        or progressed
                     )
-                    progressed = True
             except NeedUser as exc:
                 self.fields.pop(field.key, None)
-                self.ask(
-                    field,
-                    exc.why,
-                    question=action.question or exc.question,
-                    fact_key=exc.fact_key,
-                    category=exc.category,
-                    options=exc.options,
-                    force=True,
+                progressed = (
+                    self.ask(
+                        field,
+                        exc.why,
+                        question=action.question or exc.question,
+                        fact_key=exc.fact_key,
+                        category=exc.category,
+                        options=exc.options,
+                        force=True,
+                    )
+                    or progressed
                 )
-                progressed = True
             except (Reject, ActionError, ToolError) as exc:
                 if isinstance(exc, (ActionError, ToolError)):
                     entry = self.fields.get(field.key)

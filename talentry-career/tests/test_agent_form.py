@@ -256,3 +256,88 @@ def test_generic_upload_labels_fall_back_to_the_field_name() -> None:
         "Cover Letter",
         "Attach",
     ]
+
+
+def test_lever_card_questions_use_the_visible_question_text() -> None:
+    # Lever renders the question in a sibling .application-label and gives the
+    # control an opaque name such as cards[1dd0c1f9…][field1]. Without the
+    # question text the agent could not tell an essay from a radio group, and
+    # three different radio groups all looked like "SOME GROUND RULES".
+    inspection = PageInspection(
+        url="https://jobs.lever.co/example/apply",
+        title="Apply",
+        text="Application form",
+        ready_state="complete",
+        errors=[],
+        signals=PageSignals(),
+        elements=[
+            element(
+                id="essay",
+                tag="textarea",
+                question="Why do you want to work at Palantir?",
+                name="cards[1dd0c1f9][field1]",
+                required=True,
+                section="SUPPLEMENTARY QUESTIONS",
+            ),
+            element(
+                id="office-yes",
+                tag="input",
+                type="radio",
+                label="Yes! ✅",
+                question="Are you ok with coming to the office average 1x per week?",
+                name="cards[b78c2c28][field0]",
+                value="Yes! ✅",
+                required=True,
+                section="SOME GROUND RULES IN VWGDS",
+            ),
+            element(
+                id="office-no",
+                tag="input",
+                type="radio",
+                label="Please no 👎",
+                question="Are you ok with coming to the office average 1x per week?",
+                name="cards[b78c2c28][field0]",
+                value="Please no 👎",
+                required=True,
+                section="SOME GROUND RULES IN VWGDS",
+            ),
+            element(
+                id="permit-yes",
+                tag="input",
+                type="radio",
+                label="Indeed! 🚀",
+                question="Do you have permission to work in Portugal?",
+                name="cards[b78c2c28][field1]",
+                value="Indeed! 🚀",
+                required=True,
+                section="SOME GROUND RULES IN VWGDS",
+            ),
+            element(
+                id="permit-no",
+                tag="input",
+                type="radio",
+                label="Not yet 😵",
+                question="Do you have permission to work in Portugal?",
+                name="cards[b78c2c28][field1]",
+                value="Not yet 😵",
+                required=True,
+                section="SOME GROUND RULES IN VWGDS",
+            ),
+        ],
+    )
+
+    observation = build_observation(inspection)
+    by_label = {field.label: field for field in observation.fields}
+
+    essay = by_label["Why do you want to work at Palantir?"]
+    assert essay.kind == "textarea"
+    assert essay.key.startswith("why do you want to work at palantir")
+
+    office = by_label["Are you ok with coming to the office average 1x per week?"]
+    permit = by_label["Do you have permission to work in Portugal?"]
+    assert office.key != permit.key
+    assert [option.label for option in office.options] == ["Yes! ✅", "Please no 👎"]
+    assert [option.label for option in permit.options] == [
+        "Indeed! 🚀",
+        "Not yet 😵",
+    ]

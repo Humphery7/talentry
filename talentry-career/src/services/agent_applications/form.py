@@ -67,12 +67,19 @@ def _label(element: ElementInfo) -> str:
         or element.text
         or ""
     ).strip()
+    question = (element.question or "").strip()
     name = (element.name or "").strip()
-    if name and (not label or normalize(label) in _GENERIC_ELEMENT_LABELS):
+    generic = not label or normalize(label) in _GENERIC_ELEMENT_LABELS
+    if generic and question:
+        # Lever and similar boards put the real question in a sibling node.
+        # Without it the field would be called "cards[1dd0c1f9…][ ]", so an
+        # essay question could not be recognised or answered.
+        return question
+    if name and generic:
         pretty = _prettify_name(name)
         if pretty:
             return pretty
-    return label or name
+    return label or question or name
 
 
 def _kind_and_action(element: ElementInfo) -> tuple[str, str] | None:
@@ -118,6 +125,7 @@ def _is_radio(element: ElementInfo) -> bool:
 def _radio_key(element: ElementInfo) -> tuple[str, str]:
     group = (
         element.name
+        or element.question
         or element.section
         or _label(element)
     ).strip().lower()
@@ -176,7 +184,8 @@ def _radio_field(
 ) -> FormField:
     first = elements[0]
     label = (
-        first.section
+        first.question
+        or first.section
         or (first.name or "").replace("_", " ").strip()
         or _label(first)
         or "Choice"
@@ -295,7 +304,8 @@ def build_observation(inspection: PageInspection) -> FormObservation:
     for pos, elements in radios.values():
         first = elements[0]
         label = (
-            first.section
+            first.question
+            or first.section
             or (first.name or "").replace("_", " ").strip()
             or _label(first)
             or "Choice"

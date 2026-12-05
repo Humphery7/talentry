@@ -22,6 +22,9 @@ class ElementInfo(BaseModel):
     type: str | None = None
     role: str | None = None
     label: str | None = None
+    # The visible question a control belongs to when the site does not tie a
+    # <label> to the input (Lever puts it in a sibling .application-label).
+    question: str | None = None
     name: str | None = None
     placeholder: str | None = None
     text: str | None = None

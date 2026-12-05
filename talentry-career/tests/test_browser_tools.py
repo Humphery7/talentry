@@ -45,6 +45,27 @@ HTML = """
           this.getAttribute('aria-checked') === 'true' ? 'false' : 'true')">
         Custom option
       </div>
+      <ul>
+        <li class="application-question custom-question">
+          <div>
+            <div class="application-label full-width multiple-choice">
+              <div class="text">Are you based in Portugal?</div>
+            </div>
+            <div class="application-field full-width required-field">
+              <ul data-qa="multiple-choice">
+                <li>
+                  <label><input id="portugal-yes" type="radio"
+                    name="cards[example][field0]" value="Yes" required> Yes</label>
+                </li>
+                <li>
+                  <label><input id="portugal-no" type="radio"
+                    name="cards[example][field0]" value="No" required> No</label>
+                </li>
+              </ul>
+            </div>
+          </div>
+        </li>
+      </ul>
       <label for="cv">CV</label>
       <input id="cv" type="file" name="cv" accept=".pdf">
       <input id="hidden-cv" type="file" name="hidden_cv" style="display:none">
@@ -111,6 +132,7 @@ async def _exercise(tmp_path: Path) -> None:
         assert by_label["Newsletter"].action == "click"
         assert by_label["Custom option"].action == "click"
         assert by_label["CV"].action == "upload"
+        assert by_label["Are you based in Portugal?"].kind == "radio"
         assert by_label["Shadow field"].action == "fill"
         assert by_label["Frame field"].action == "fill"
         assert [button.text for button in observation.buttons] == [

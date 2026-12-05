@@ -230,6 +230,39 @@ def test_settle_fills_known_fields_and_leaves_choices_for_the_model() -> None:
     assert value.fields[country.key].status == "skipped"
 
 
+def test_reasking_the_same_question_is_not_progress() -> None:
+    value = agent()
+    clearance = field(
+        "clearance",
+        "Do you hold UK security clearance?",
+        kind="radio",
+        action="radio",
+        required=True,
+    )
+    observation = FormObservation(
+        url="https://example.com",
+        title="Form",
+        text="",
+        fields=[clearance],
+    )
+    decision = AgentDecision(
+        actions=[
+            AgentAction(
+                type="ask",
+                element_id="clearance",
+                question="Do you hold UK security clearance?",
+            )
+        ]
+    )
+
+    _, first = asyncio.run(value.execute(decision, [clearance], observation))
+    _, second = asyncio.run(value.execute(decision, [clearance], observation))
+
+    assert first is True
+    assert second is False
+    assert len(value.attention) == 1
+
+
 def test_submit_settle_never_fills_new_fields() -> None:
     value = agent()
     unexpected = field("new", "New required field", required=True)

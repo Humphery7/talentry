@@ -120,6 +120,42 @@ INSPECT_JS = r"""
     }
     return '';
   };
+  const questionIn = (container, el) => {
+    for (const sel of [
+      '.application-label',
+      'legend',
+      'h1',
+      'h2',
+      'h3',
+      'h4',
+      '[class*="question-label" i]',
+      '[class*="question-title" i]',
+    ]) {
+      const node = container.querySelector(sel);
+      if (!node || node.contains(el)) continue;
+      const value = textOf(node);
+      if (value) return value;
+    }
+    return '';
+  };
+  const questionOf = (el) => {
+    // Lever wraps each radio in an option <li> that has no question text, so
+    // stop climbing only once a container actually holds the question. The
+    // bare `li` in this selector starts the walk at the option itself.
+    let container = el.closest(
+      'li, fieldset, [class*="application-question" i], [class*="question" i]'
+    );
+    while (container) {
+      const value = questionIn(container, el);
+      if (value) return value;
+      container = container.parentElement
+        ? container.parentElement.closest(
+            'li, fieldset, [class*="application-question" i], [class*="question" i]'
+          )
+        : null;
+    }
+    return '';
+  };
   const sectionOf = (el) => {
     const fieldset = el.closest('fieldset');
     if (fieldset) {
@@ -234,6 +270,7 @@ INSPECT_JS = r"""
         type: (labelControl ? labelControl.type : type) || null,
         role: el.getAttribute('role') || null,
         label: label || null,
+        question: questionOf(el) || null,
         name: el.getAttribute('name') || null,
         placeholder: el.getAttribute('placeholder') || null,
         text: text || null,
@@ -430,6 +467,7 @@ def _element_from_dict(data: dict[str, Any], frame_index: int) -> ElementInfo:
         type=_optional_str(data.get("type")),
         role=_optional_str(data.get("role")),
         label=_optional_str(data.get("label")),
+        question=_optional_str(data.get("question")),
         name=_optional_str(data.get("name")),
         placeholder=_optional_str(data.get("placeholder")),
         text=_optional_str(data.get("text")),
