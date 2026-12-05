@@ -822,3 +822,63 @@ def test_a_hung_control_evaluate_is_bounded():
     )
 
     assert result is None
+
+
+CONSENT_HTML = """
+<!doctype html>
+<html>
+  <body>
+    <button id="target" type="button"
+      onclick="document.getElementById('status').textContent='clicked'">
+      Submit application
+    </button>
+    <p id="status"></p>
+    <!-- OneTrust-style full-viewport filter that swallows pointer events. -->
+    <div id="dark-filter"
+      style="position:fixed;inset:0;z-index:5;background:rgba(0,0,0,.5)"></div>
+    <div id="banner"
+      style="position:fixed;left:16px;bottom:16px;z-index:10;background:#fff;padding:20px">
+      <button id="accept" type="button"
+        onclick="document.getElementById('dark-filter').remove();
+                 document.getElementById('banner').remove()">Accept All</button>
+    </div>
+  </body>
+</html>
+"""
+
+
+async def _dismiss_a_consent_overlay() -> None:
+    session = BrowserSession(headless=True, channel=CHANNEL)
+    try:
+        await session.start()
+    except PlaywrightError as exc:
+        message = str(exc)
+        if (
+            "Executable doesn't exist" in message
+            or "does not support" in message
+            or "missing dependencies" in message
+            or "is not found" in message
+        ):
+            pytest.skip(f"Playwright browser unavailable: {message}")
+        raise
+
+    try:
+        page = session.page
+        await page.set_content(CONSENT_HTML)
+        tools = session.tools
+        inspection = await tools.inspect_page()
+        target = find(inspection, text="Submit application")
+
+        assert await tools.dismiss_consent() is True
+        assert await page.locator("#dark-filter").count() == 0
+
+        # With the filter gone the click lands instead of timing out.
+        result = await tools.click_element(target.id)
+        assert result.ok, result.message
+        assert await page.locator("#status").inner_text() == "clicked"
+    finally:
+        await session.close()
+
+
+def test_a_consent_overlay_is_dismissed_before_a_click() -> None:
+    asyncio.run(_dismiss_a_consent_overlay())

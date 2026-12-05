@@ -746,6 +746,54 @@ class PageTools:
         except (ToolError, PlaywrightError) as exc:
             return self._failure(None, exc)
 
+    # Labels used by the common consent managers (OneTrust, Cookiebot, ...).
+    CONSENT_LABELS = (
+        "Accept All",
+        "Accept all",
+        "Accept all cookies",
+        "Accept cookies",
+        "Allow all",
+        "Agree",
+        "I agree",
+        "Got it",
+        "Decline Optional Cookies",
+        "Reject all",
+        "Decline all",
+    )
+
+    async def dismiss_consent(self) -> bool:
+        """Close a cookie banner that would swallow clicks.
+
+        OneTrust (used by Esri) puts a full-viewport dark filter over the
+        page. Filling still works because fill() does not need pointer events,
+        but click() waits for the element to receive events and times out, so
+        the submit click never lands. The banner's own overlay covers the
+        button, so dispatch the consent click directly instead of trying to
+        click through it.
+        """
+        for frame in self.page.frames:
+            for label in self.CONSENT_LABELS:
+                try:
+                    buttons = frame.get_by_role(
+                        "button", name=label, exact=False
+                    )
+                    count = await buttons.count()
+                except PlaywrightError:
+                    continue
+                for index in range(min(count, 2)):
+                    button = buttons.nth(index)
+                    try:
+                        if not await button.is_visible():
+                            continue
+                        await self._locator_evaluate(
+                            button, "el => el.click()", timeout_s=2.0
+                        )
+                        await asyncio.sleep(0.3)
+                        return True
+                    except PlaywrightError:
+                        continue
+        return False
+
     async def fill_field(self, element_id: str, value: str) -> ActionResult:
         """Replace the value of an input, textarea, or contenteditable field."""
         try:
@@ -793,7 +841,9 @@ class PageTools:
         except (ToolError, PlaywrightError) as exc:
             return self._failure(element_id, exc)
 
-    async def click_element(self, element_id: str) -> ActionResult:
+    async def click_element(
+        self, element_id: str, *, no_wait_after: bool = False
+    ) -> ActionResult:
         """Click a visible, enabled element."""
         try:
             locator, info = await self._require_element(element_id)
@@ -817,7 +867,25 @@ class PageTools:
                         "application. Submission only happens after approval."
                     )
             before = self.page.url
-            await locator.click(timeout=self.timeout_ms)
+            try:
+                await locator.click(
+                    timeout=self.timeout_ms, no_wait_after=no_wait_after
+                )
+            except PlaywrightError as exc:
+                # A consent overlay can cover the element. Clear it and try
+                # once more instead of reporting a click that never landed.
+                text = str(exc).lower()
+                if (
+                    "intercept" in text
+                    or "pointer" in text
+                    or "not stable" in text
+                ) and await self.dismiss_consent():
+                    await locator.click(
+                        timeout=self.timeout_ms,
+                        no_wait_after=no_wait_after,
+                    )
+                else:
+                    raise
             self._clear_if_navigated(before)
             return await self._success(f"Clicked '{label}'.", element_id)
         except (ToolError, PlaywrightError) as exc:

@@ -1865,6 +1865,7 @@ class Agent:
         result = await self.tools.navigate(url)
         if not result.ok:
             raise ActionError(result.message)
+        await self.tools.dismiss_consent()
         self._options.clear()
         self._reset_failures()
 
@@ -2163,6 +2164,10 @@ class Agent:
         # submit button on a form that was merely still loading.
         observation = await self._await_form()
         observation = await self._settle_and_verify()
+        if await self.tools.dismiss_consent():
+            # The banner changes the page layout, so read it again before
+            # looking for the next/submit buttons.
+            observation = await self._settle_and_verify()
         for _ in range(3):
             next_button = self._next(observation)
             if not next_button:
@@ -2203,11 +2208,17 @@ class Agent:
             )
 
         await self.tools.allow_submit()
-        self.clicked_submit = True
         self.log("submit", f"Clicking “{button.text}”.")
-        result = await self.tools.click_element(button.element_id)
+        result = await self.tools.click_element(
+            button.element_id, no_wait_after=True
+        )
         if not result.ok:
+            # The click never landed (for example a consent overlay blocked
+            # it), so nothing was submitted. Calling this "unknown" would
+            # send the candidate looking for a receipt that cannot exist.
+            self.clicked_submit = False
             raise ActionError(result.message)
+        self.clicked_submit = True
         try:
             return await self.read_outcome()
         except store.Cancelled:
