@@ -68,6 +68,7 @@ export default function ApplicationDetail({ id }: { id: string }) {
   const filled = data.fields.filter(field => field.status !== 'skipped')
   const blank = data.fields.filter(field => field.status === 'skipped')
   const editable = EDITABLE.includes(data.status)
+  const settled = data.status === 'unconfirmed' || data.status === 'failed'
   const employerUrl = data.applyUrl
   const coverLetter = data.documents.cover_letter
 
@@ -292,14 +293,25 @@ export default function ApplicationDetail({ id }: { id: string }) {
         )}
       </div>
 
-      {['queued', 'in_progress', 'needs_input', 'pending_approval', 'approved', 'awaiting_code'].includes(data.status) && (
+      {(['queued', 'in_progress', 'needs_input', 'pending_approval', 'approved', 'awaiting_code', 'unconfirmed', 'failed'] as string[]).includes(data.status) && (
         <div className="panel" style={{ marginTop: 24 }}>
-          <b>Withdraw this application</b>
+          <b>{settled ? 'Stop working on this application' : 'Withdraw this application'}</b>
           <p className="m" style={{ margin: '6px 0 0' }}>
-            Talentry will stop working on it. Nothing is sent to the employer,
-            and you can reopen it later.
+            {data.status === 'unconfirmed'
+              ? 'Remove this from your list without retrying. This only stops Talentry — it cannot unsend anything the employer may already have received, so check their site first. You can reopen it later.'
+              : data.status === 'failed'
+                ? 'Remove this from your list without retrying. Nothing was sent to the employer, and you can reopen it later.'
+                : 'Talentry will stop working on it. Nothing is sent to the employer, and you can reopen it later.'}
           </p>
-          <WithdrawButton busy={busy} onWithdraw={() => act('/cancel')} />
+          <WithdrawButton
+            busy={busy}
+            onWithdraw={() => act('/cancel')}
+            label={settled ? 'Stop and remove application' : 'Withdraw application'}
+            confirmLabel={settled ? 'Stop it' : 'Withdraw it'}
+            description={settled
+              ? 'This stops Talentry and clears the application from your list. It cannot unsend anything already sent. Type WITHDRAW to confirm.'
+              : 'This stops Talentry and withdraws the application. Type WITHDRAW to confirm.'}
+          />
         </div>
       )}
 
@@ -376,10 +388,12 @@ function Unconfirmed({ data, busy, act }: {
   const outcome = data.result?.outcome
   const code = outcome === 'verification_code'
   const codeTimeout = outcome === 'code_timeout'
+  const captchaHint = /captcha|not a robot|prove (that )?you are (a )?human/i.test(data.error ?? '')
+  const captcha = outcome === 'captcha' || captchaHint
   const notSent =
     outcome === 'form_still_present' ||
     outcome === 'code_timeout' ||
-    outcome === 'captcha'
+    captcha
   const unreadable = outcome === 'submit_unreadable'
   const title = code
     ? 'One step left: the employer’s security code'
@@ -406,6 +420,12 @@ function Unconfirmed({ data, busy, act }: {
             <li>Click “Try again” and keep your email open.</li>
             <li>The employer emails a fresh code; paste it in Talentry to finish.</li>
             <li>You have 15 minutes before the page closes again.</li>
+          </>
+        ) : captcha ? (
+          <>
+            <li>This employer’s page uses a CAPTCHA, which Talentry cannot solve.</li>
+            <li>Open the employer’s page and finish it there — use “Copy my details” so you do not retype anything.</li>
+            <li>If you would rather not, use “Stop and remove application” below to clear it from your list.</li>
           </>
         ) : notSent ? (
           <>
@@ -435,14 +455,16 @@ function Unconfirmed({ data, busy, act }: {
           onClick={() => void act('/manual-complete', 'POST', {}, 'Mark as submitted? Only if you checked it went through.')}>
           It went through
         </button>
-        <button className="chip" disabled={busy}
-          onClick={() => void act('/retry', 'POST', { confirmNotSubmitted: true }, unreadable
-            ? 'Only continue if you checked your email and the employer site and found NO confirmation. Retrying will submit the application again, which can create a duplicate. Continue?'
-            : codeTimeout
-              ? 'Talentry will fill and submit this application again and the employer will email a fresh code. Keep your email open. Continue?'
-              : 'Confirm you checked your email and the employer site and the application was NOT submitted?')}>
-          {codeTimeout ? 'Try again' : 'It didn’t, try again'}
-        </button>
+        {!captcha && (
+          <button className="chip" disabled={busy}
+            onClick={() => void act('/retry', 'POST', { confirmNotSubmitted: true }, unreadable
+              ? 'Only continue if you checked your email and the employer site and found NO confirmation. Retrying will submit the application again, which can create a duplicate. Continue?'
+              : codeTimeout
+                ? 'Talentry will fill and submit this application again and the employer will email a fresh code. Keep your email open. Continue?'
+                : 'Confirm you checked your email and the employer site and the application was NOT submitted?')}>
+            {codeTimeout ? 'Try again' : 'It didn’t, try again'}
+          </button>
+        )}
       </div>
       <p className="m" style={{ margin: '12px 0 0' }}>
         Retrying keeps every answer you already gave, so nothing will be asked twice.
@@ -753,9 +775,12 @@ function printDocument(text: string, title: string, letter: boolean) {
  * a second, deliberate click. A browser confirm was too easy to accept by
  * accident (Enter accepts it), and the old "Cancel" label read like "close".
  */
-function WithdrawButton({ busy, onWithdraw }: {
+function WithdrawButton({ busy, onWithdraw, label = 'Withdraw application', confirmLabel = 'Withdraw it', description = 'This stops Talentry and withdraws the application. Type WITHDRAW to confirm.' }: {
   busy: boolean
   onWithdraw: () => Promise<boolean>
+  label?: string
+  confirmLabel?: string
+  description?: string
 }) {
   const [confirming, setConfirming] = useState(false)
   const [typed, setTyped] = useState('')
@@ -769,14 +794,14 @@ function WithdrawButton({ busy, onWithdraw }: {
   if (!confirming) {
     return (
       <button type="button" className="chip" style={{ marginTop: 12 }} disabled={busy} onClick={() => setConfirming(true)}>
-        Withdraw application
+        {label}
       </button>
     )
   }
   return (
     <div style={{ display: 'grid', gap: 10, marginTop: 12 }}>
       <p className="m" style={{ margin: 0 }}>
-        This stops Talentry and withdraws the application. Type <b>WITHDRAW</b> to confirm.
+        {description}
       </p>
       <input
         className="f"
@@ -791,7 +816,7 @@ function WithdrawButton({ busy, onWithdraw }: {
         <button type="button" className="btn" style={{ width: 'auto', padding: '0 24px' }}
           disabled={busy || !ready}
           onClick={() => { void onWithdraw().then(ok => { if (ok) close() }) }}>
-          Withdraw it
+          {confirmLabel}
         </button>
         <button type="button" className="chip" disabled={busy} onClick={close}>Keep it</button>
       </div>
