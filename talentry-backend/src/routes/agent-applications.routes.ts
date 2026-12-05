@@ -159,6 +159,12 @@ agentApplicationsRoutes.post(
 agentApplicationsRoutes.post(
   '/:id/cancel',
   async (req: Request, res: Response) => {
+    // Withdrawing is irreversible from the candidate's side. Record where the
+    // request came from so an unexpected withdrawal can be traced later.
+    console.info(
+      `[agent-applications] withdraw user=${uid(req)} app=${id(req)} ` +
+        `ip=${req.ip} ua=${req.headers['user-agent'] ?? '-'}`,
+    );
     res.json(await agentApplicationsService.cancel(uid(req), id(req)));
   },
 );

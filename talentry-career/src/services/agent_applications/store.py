@@ -932,4 +932,4 @@ def cancel(
         "DELETE FROM notifications WHERE agent_application_id = %s",
         (application_id,),
     )
-    event(conn, application_id, "cancelled", "The candidate cancelled.")
+    event(conn, application_id, "cancelled", "Application withdrawn.")

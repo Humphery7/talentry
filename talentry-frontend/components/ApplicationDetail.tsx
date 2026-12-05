@@ -114,11 +114,11 @@ export default function ApplicationDetail({ id }: { id: string }) {
 
       {data.status === 'cancelled' && (
         <div className="panel" role="status" style={{ marginTop: 16 }}>
-          <b>You withdrew this application</b>
+          <b>This application is withdrawn</b>
           <p className="m" style={{ margin: '8px 0 0' }}>
             Talentry stopped working on it and nothing was sent to the employer.
-            Your answers and documents are still saved, so reopening picks up
-            where it left off.
+            Your answers and documents are still saved. If you did not mean to
+            stop it, reopen it below and it picks up where it left off.
           </p>
           <button className="btn" style={{ width: 'auto', padding: '0 24px', marginTop: 14 }} disabled={busy}
             onClick={() => void act('/retry')}>
@@ -749,20 +749,43 @@ function WithdrawButton({ busy, onWithdraw }: {
   onWithdraw: () => Promise<boolean>
 }) {
   const [confirming, setConfirming] = useState(false)
+  const [typed, setTyped] = useState('')
+  const ready = typed.trim().toUpperCase() === 'WITHDRAW'
+
+  function close() {
+    setConfirming(false)
+    setTyped('')
+  }
+
   if (!confirming) {
     return (
-      <button className="chip" style={{ marginTop: 12 }} disabled={busy} onClick={() => setConfirming(true)}>
+      <button type="button" className="chip" style={{ marginTop: 12 }} disabled={busy} onClick={() => setConfirming(true)}>
         Withdraw application
       </button>
     )
   }
   return (
-    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12, marginTop: 12 }}>
-      <button className="btn" style={{ width: 'auto', padding: '0 24px' }} disabled={busy}
-        onClick={() => { void onWithdraw().then(ok => { if (ok) setConfirming(false) }) }}>
-        Yes, withdraw it
-      </button>
-      <button className="chip" disabled={busy} onClick={() => setConfirming(false)}>Keep it</button>
+    <div style={{ display: 'grid', gap: 10, marginTop: 12 }}>
+      <p className="m" style={{ margin: 0 }}>
+        This stops Talentry and withdraws the application. Type <b>WITHDRAW</b> to confirm.
+      </p>
+      <input
+        className="f"
+        value={typed}
+        onChange={(event) => setTyped(event.target.value)}
+        placeholder="Type WITHDRAW"
+        autoComplete="off"
+        spellCheck={false}
+        style={{ maxWidth: 260 }}
+      />
+      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12 }}>
+        <button type="button" className="btn" style={{ width: 'auto', padding: '0 24px' }}
+          disabled={busy || !ready}
+          onClick={() => { void onWithdraw().then(ok => { if (ok) close() }) }}>
+          Withdraw it
+        </button>
+        <button type="button" className="chip" disabled={busy} onClick={close}>Keep it</button>
+      </div>
     </div>
   )
 }
