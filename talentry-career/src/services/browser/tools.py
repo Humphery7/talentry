@@ -566,6 +566,35 @@ class PageTools:
             )
             return None
 
+    @staticmethod
+    async def _locator_evaluate(
+        locator: Any,
+        script: str,
+        arg: Any = None,
+        *,
+        timeout_s: float = 3.0,
+    ) -> Any:
+        """Evaluate on one control with a bound.
+
+        A locator evaluate also has no timeout of its own. A control inside a
+        hung frame would otherwise stall the run even though the surrounding
+        page is fine.
+        """
+        try:
+            if arg is None:
+                return await asyncio.wait_for(
+                    locator.evaluate(script), timeout=timeout_s
+                )
+            return await asyncio.wait_for(
+                locator.evaluate(script, arg), timeout=timeout_s
+            )
+        except asyncio.TimeoutError:
+            logger.warning(
+                "A page control did not respond within %.1fs; skipping it.",
+                timeout_s,
+            )
+            return None
+
     async def inspect_page(
         self,
         *,
@@ -721,9 +750,11 @@ class PageTools:
         """Replace the value of an input, textarea, or contenteditable field."""
         try:
             locator, info = await self._require_element(element_id)
-            tag = str(await locator.evaluate("el => el.tagName.toLowerCase()"))
+            tag = str(await self._locator_evaluate(locator, "el => el.tagName.toLowerCase()"))
             field_type = str(
-                await locator.evaluate("el => (el.type || '').toLowerCase()")
+                await self._locator_evaluate(
+                    locator, "el => (el.type || '').toLowerCase()"
+                )
             )
             label = self._label(info, element_id)
             if tag == "select":
@@ -742,8 +773,8 @@ class PageTools:
             self._require_enabled(info, label)
             if info and info.read_only:
                 raise ToolError(f"'{label}' is read-only.")
-            is_contenteditable = await locator.evaluate(
-                "el => Boolean(el.isContentEditable)"
+            is_contenteditable = await self._locator_evaluate(
+                locator, "el => Boolean(el.isContentEditable)"
             )
             if tag not in {"input", "textarea"} and not is_contenteditable:
                 if info is not None and info.role == "combobox":
@@ -796,7 +827,7 @@ class PageTools:
         """Select an option in a native dropdown by label or value."""
         try:
             locator, info = await self._require_element(element_id)
-            tag = str(await locator.evaluate("el => el.tagName.toLowerCase()"))
+            tag = str(await self._locator_evaluate(locator, "el => el.tagName.toLowerCase()"))
             label = self._label(info, element_id)
             if tag != "select":
                 raise ToolError(
@@ -812,7 +843,7 @@ class PageTools:
                 try:
                     await locator.select_option(value=option, timeout=self.timeout_ms)
                 except PlaywrightError:
-                    options = await locator.evaluate(SELECT_OPTIONS_JS)
+                    options = await self._locator_evaluate(locator, SELECT_OPTIONS_JS) or []
                     normalized = option.strip().casefold()
                     match = next(
                         (
@@ -856,9 +887,11 @@ class PageTools:
         """Check or uncheck a checkbox, or select a radio button."""
         try:
             locator, info = await self._require_element(element_id)
-            tag = str(await locator.evaluate("el => el.tagName.toLowerCase()"))
+            tag = str(await self._locator_evaluate(locator, "el => el.tagName.toLowerCase()"))
             field_type = str(
-                await locator.evaluate("el => (el.type || '').toLowerCase()")
+                await self._locator_evaluate(
+                    locator, "el => (el.type || '').toLowerCase()"
+                )
             )
             label = self._label(info, element_id)
             if tag != "input" or field_type not in {"checkbox", "radio"}:
@@ -896,9 +929,11 @@ class PageTools:
             missing = [str(path) for path in paths if not path.is_file()]
             if missing:
                 raise ToolError(f"File not found: {', '.join(missing)}.")
-            tag = str(await locator.evaluate("el => el.tagName.toLowerCase()"))
+            tag = str(await self._locator_evaluate(locator, "el => el.tagName.toLowerCase()"))
             field_type = str(
-                await locator.evaluate("el => (el.type || '').toLowerCase()")
+                await self._locator_evaluate(
+                    locator, "el => (el.type || '').toLowerCase()"
+                )
             )
             label = self._label(info, element_id)
             if tag != "input" or field_type != "file":
@@ -1127,7 +1162,8 @@ class PageTools:
         return False
 
     async def _click_choice(self, frame: Any, match: str) -> None:
-        clicked = await frame.evaluate(
+        clicked = await self._evaluate(
+            frame,
             """(wanted) => {
                 const clean = (value) => (value || '')
                     .toLowerCase()
@@ -1152,6 +1188,7 @@ class PageTools:
                 return true;
             }""",
             _normalized(match),
+            timeout_s=3.0,
         )
         if not clicked:
             raise ToolError(
@@ -1229,7 +1266,11 @@ class PageTools:
         self._allow_submit = True
         for frame in self.page.frames:
             try:
-                await frame.evaluate("window.__talentryAllowSubmit = true")
+                await self._evaluate(
+                    frame,
+                    "window.__talentryAllowSubmit = true",
+                    timeout_s=2.0,
+                )
             except PlaywrightError:
                 pass
 
@@ -1238,10 +1279,13 @@ class PageTools:
         total = 0
         for frame in self.page.frames:
             try:
-                total += int(
-                    await frame.evaluate("window.__talentryBlocked || 0")
+                value = await self._evaluate(
+                    frame,
+                    "window.__talentryBlocked || 0",
+                    timeout_s=2.0,
                 )
-            except PlaywrightError:
+                total += int(value or 0)
+            except (PlaywrightError, TypeError, ValueError):
                 pass
         return total
 
@@ -1287,7 +1331,8 @@ class PageTools:
         """
         frame = self.page.frames[self._element_frames[element_id]]
         selector = f'[data-talentry-id="{element_id}"]'
-        count = await frame.locator(selector).evaluate(
+        count = await self._locator_evaluate(
+            frame.locator(selector),
             """(el) => {
                 if (el.maxLength !== 1) return 0;
                 let scope = el.closest('form');
@@ -1344,11 +1389,14 @@ class PageTools:
                     break
         finally:
             try:
-                await frame.locator('[data-talentry-code]').evaluate_all(
-                    "(boxes) => boxes.forEach("
-                    "(box) => box.removeAttribute('data-talentry-code'))"
+                await asyncio.wait_for(
+                    frame.locator('[data-talentry-code]').evaluate_all(
+                        "(boxes) => boxes.forEach("
+                        "(box) => box.removeAttribute('data-talentry-code'))"
+                    ),
+                    timeout=2.0,
                 )
-            except PlaywrightError:
+            except (PlaywrightError, asyncio.TimeoutError):
                 pass
         return True
 
@@ -1360,7 +1408,8 @@ class PageTools:
         """
         try:
             return bool(
-                await box.evaluate(
+                await self._locator_evaluate(
+                    box,
                     """(el, code) => {
                         try {
                             el.focus();
@@ -1419,7 +1468,7 @@ class PageTools:
         """
         for frame in self.page.frames:
             try:
-                state = await frame.evaluate(script)
+                state = await self._evaluate(frame, script, timeout_s=3.0)
             except PlaywrightError:
                 continue
             if isinstance(state, dict):
@@ -1503,7 +1552,7 @@ class PageTools:
         """
         for frame in self.page.frames:
             try:
-                await frame.evaluate(script)
+                await self._evaluate(frame, script, timeout_s=3.0)
             except PlaywrightError:
                 pass
 
@@ -1512,10 +1561,12 @@ class PageTools:
         seen: list[dict[str, Any]] = []
         for frame in self.page.frames:
             try:
-                entries = await frame.evaluate(
+                entries = await self._evaluate(
+                    frame,
                     "(limit) => (window.__talentrySubmitLog || [])"
                     ".slice(-limit)",
                     limit,
+                    timeout_s=2.0,
                 )
             except PlaywrightError:
                 continue
@@ -1586,7 +1637,8 @@ class PageTools:
             f'[data-talentry-id="{replacement.id}"]'
         ).first
         try:
-            await locator.evaluate(
+            await self._locator_evaluate(
+                locator,
                 "(el, id) => el.setAttribute('data-talentry-id', id)",
                 element_id,
             )

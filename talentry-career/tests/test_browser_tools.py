@@ -7,7 +7,7 @@ import pytest
 from playwright.async_api import Error as PlaywrightError
 
 from services.agent_applications.form import build_observation
-from services.browser import BrowserSession, ElementInfo, PageInspection
+from services.browser import BrowserSession, ElementInfo, PageInspection, PageTools
 
 CHANNEL = os.getenv("PLAYWRIGHT_CHANNEL") or (
     "chrome" if sys.platform == "darwin" else None
@@ -808,3 +808,17 @@ async def _read_passive_captcha_page() -> None:
 
 def test_a_hidden_captcha_widget_is_not_a_blocking_challenge() -> None:
     asyncio.run(_read_passive_captcha_page())
+
+
+def test_a_hung_control_evaluate_is_bounded():
+    # Locator.evaluate has no timeout of its own. A control inside a hung ad
+    # frame used to stall a fill or a submit indefinitely.
+    class Hung:
+        async def evaluate(self, *args: object, **kwargs: object) -> object:
+            await asyncio.sleep(10)
+
+    result = asyncio.run(
+        PageTools._locator_evaluate(Hung(), "el => 1", timeout_s=0.01)
+    )
+
+    assert result is None
