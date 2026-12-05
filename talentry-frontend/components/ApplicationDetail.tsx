@@ -112,6 +112,21 @@ export default function ApplicationDetail({ id }: { id: string }) {
         </div>
       )}
 
+      {data.status === 'cancelled' && (
+        <div className="panel" role="status" style={{ marginTop: 16 }}>
+          <b>You withdrew this application</b>
+          <p className="m" style={{ margin: '8px 0 0' }}>
+            Talentry stopped working on it and nothing was sent to the employer.
+            Your answers and documents are still saved, so reopening picks up
+            where it left off.
+          </p>
+          <button className="btn" style={{ width: 'auto', padding: '0 24px', marginTop: 14 }} disabled={busy}
+            onClick={() => void act('/retry')}>
+            Reopen application
+          </button>
+        </div>
+      )}
+
       {data.status === 'pending_approval' && (
         <div className="panel" role="status" style={{ marginTop: 16 }}>
           <b>Ready for you to check</b>
@@ -273,12 +288,20 @@ export default function ApplicationDetail({ id }: { id: string }) {
           </button>
         )}
         {['failed', 'cancelled'].includes(data.status) && (
-          <button className="btn" style={{ width: 'auto', padding: '0 28px' }} disabled={busy} onClick={() => void act('/retry')}>Try again</button>
-        )}
-        {['queued', 'in_progress', 'needs_input', 'pending_approval', 'approved', 'awaiting_code'].includes(data.status) && (
-          <button className="chip" disabled={busy} onClick={() => void act('/cancel', 'POST', {}, 'Cancel this application?')}>Cancel</button>
+          <button className="btn" style={{ width: 'auto', padding: '0 28px' }} disabled={busy} onClick={() => void act('/retry')}>{data.status === 'cancelled' ? 'Reopen application' : 'Try again'}</button>
         )}
       </div>
+
+      {['queued', 'in_progress', 'needs_input', 'pending_approval', 'approved', 'awaiting_code'].includes(data.status) && (
+        <div className="panel" style={{ marginTop: 24 }}>
+          <b>Withdraw this application</b>
+          <p className="m" style={{ margin: '6px 0 0' }}>
+            Talentry will stop working on it. Nothing is sent to the employer,
+            and you can reopen it later.
+          </p>
+          <WithdrawButton busy={busy} onWithdraw={() => act('/cancel')} />
+        </div>
+      )}
 
       <details className="panel" style={{ marginTop: 24 }}>
         <summary>Activity</summary>
@@ -353,11 +376,14 @@ function Unconfirmed({ data, busy, act }: {
   const outcome = data.result?.outcome
   const code = outcome === 'verification_code'
   const stillOpen = outcome === 'form_still_present'
+  const unreadable = outcome === 'submit_unreadable'
   const title = code
     ? 'One step left: the employer’s security code'
     : stillOpen
       ? 'This one was not submitted'
-      : 'Check whether this one went through'
+      : unreadable
+        ? 'Submit was clicked, but the result is unknown'
+        : 'Check whether this one went through'
   return (
     <div className="panel" role="status" style={{ marginTop: 16 }}>
       <b>{title}</b>
@@ -377,6 +403,12 @@ function Unconfirmed({ data, busy, act }: {
             <li>When it confirms, click “It went through”.</li>
             <li>To let Talentry try again instead, click “It didn’t, try again”.</li>
           </>
+        ) : unreadable ? (
+          <>
+            <li>Check your email and the employer’s site for a confirmation.</li>
+            <li>If you find one, click “It went through” — do not retry.</li>
+            <li>Only if there is no confirmation anywhere, click “It didn’t, try again”. That submits again and can create a duplicate.</li>
+          </>
         ) : (
           <>
             <li>Check your email and the employer’s site for a confirmation.</li>
@@ -394,7 +426,9 @@ function Unconfirmed({ data, busy, act }: {
           It went through
         </button>
         <button className="chip" disabled={busy}
-          onClick={() => void act('/retry', 'POST', { confirmNotSubmitted: true }, 'Confirm you checked your email and the employer site and the application was NOT submitted?')}>
+          onClick={() => void act('/retry', 'POST', { confirmNotSubmitted: true }, unreadable
+            ? 'Only continue if you checked your email and the employer site and found NO confirmation. Retrying will submit the application again, which can create a duplicate. Continue?'
+            : 'Confirm you checked your email and the employer site and the application was NOT submitted?')}>
           It didn’t, try again
         </button>
       </div>
@@ -700,4 +734,32 @@ function printDocument(text: string, title: string, letter: boolean) {
   win.document.close()
   win.focus()
   window.setTimeout(() => win.print(), 250)
+}
+
+/**
+ * Withdrawing is irreversible from the candidate's point of view, so it takes
+ * a second, deliberate click. A browser confirm was too easy to accept by
+ * accident (Enter accepts it), and the old "Cancel" label read like "close".
+ */
+function WithdrawButton({ busy, onWithdraw }: {
+  busy: boolean
+  onWithdraw: () => Promise<boolean>
+}) {
+  const [confirming, setConfirming] = useState(false)
+  if (!confirming) {
+    return (
+      <button className="chip" style={{ marginTop: 12 }} disabled={busy} onClick={() => setConfirming(true)}>
+        Withdraw application
+      </button>
+    )
+  }
+  return (
+    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12, marginTop: 12 }}>
+      <button className="btn" style={{ width: 'auto', padding: '0 24px' }} disabled={busy}
+        onClick={() => { void onWithdraw().then(ok => { if (ok) setConfirming(false) }) }}>
+        Yes, withdraw it
+      </button>
+      <button className="chip" disabled={busy} onClick={() => setConfirming(false)}>Keep it</button>
+    </div>
+  )
 }

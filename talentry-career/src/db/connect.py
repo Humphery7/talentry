@@ -13,6 +13,10 @@ def create_pool() -> ConnectionPool:
         conninfo=get_database_url(),
         min_size=1,
         max_size=5,
+        # Neon drops idle TLS connections. Without a check, the pool hands a
+        # dead socket to the next request, which surfaces as a random 500.
+        check=ConnectionPool.check_connection,
+        max_idle=120,
     )
 
 

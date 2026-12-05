@@ -9,7 +9,8 @@ const GROUPS: [string, Status[]][] = [
   ['Needs your attention', ['needs_input', 'pending_approval', 'awaiting_code', 'unconfirmed']],
   ['In progress', ['queued', 'in_progress', 'approved', 'submitting']],
   ['Done', ['submitted']],
-  ['Problems', ['failed', 'cancelled']],
+  ['Withdrawn', ['cancelled']],
+  ['Problems', ['failed']],
 ]
 
 export default function ApplicationsList() {

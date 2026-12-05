@@ -59,6 +59,14 @@ _PLAIN_REASONS: list[tuple[str, str]] = [
 ]
 
 
+SUBMIT_UNREADABLE_MESSAGE = (
+    "Talentry clicked Submit, but could not read the employer’s confirmation. "
+    "The application may already have gone through. Check your email and the "
+    "employer’s site for a receipt before trying again — retrying submits it a "
+    "second time."
+)
+
+
 def explain(exc: Exception) -> str:
     """One sentence for the user: why this run could not continue."""
     text = str(exc).strip()
@@ -91,7 +99,9 @@ class Worker:
                 ensure_schema(conn)
                 while not self.stop.is_set():
                     store.recover_stale(
-                        conn, settings.AGENT_STALE_MINUTES
+                        conn,
+                        settings.AGENT_STALE_MINUTES,
+                        settings.AGENT_MAX_ATTEMPTS,
                     )
                     application = store.claim_next(conn)
                     if application is None:
@@ -138,6 +148,10 @@ class Worker:
             "unconfirmed": (
                 "Check your application",
                 "The application was sent, but it could not be confirmed.",
+            ),
+            "captcha": (
+                "Check your application",
+                "The employer asked for a CAPTCHA. Finish it on their site.",
             ),
             "failed": (
                 "Application could not be completed",
@@ -204,6 +218,15 @@ class Worker:
             await self.missing_key(conn, agent, application, exc)
         except ActionError as exc:
             await self.failed(conn, agent, application, exc)
+        except (psycopg.OperationalError, psycopg.InterfaceError):
+            # A dropped database connection is not a failure of the
+            # application. Leave the row in progress and let the stale sweep
+            # requeue it once the loop has reconnected.
+            log.warning(
+                "Database connection lost while processing %s; "
+                "it will be retried.",
+                application_id,
+            )
         except Exception as exc:
             log.exception("Application %s failed.", application_id)
             await self.failed(conn, agent, application, exc)
@@ -291,12 +314,22 @@ class Worker:
         application: dict[str, Any],
         message: str,
     ) -> None:
+        """Submit was clicked, but the result could not be read.
+
+        Saying "the site stopped responding" made this look like a failure,
+        which invited the candidate to retry and submit a second time. Record
+        the uncertainty and tell them to look for a receipt first.
+        """
         try:
             store.finish(
                 conn,
                 application["id"],
                 "unconfirmed",
-                error=message,
+                result={
+                    "outcome": "submit_unreadable",
+                    "error": message[:300],
+                },
+                error=SUBMIT_UNREADABLE_MESSAGE,
             )
         except store.Cancelled:
             return
@@ -304,7 +337,7 @@ class Worker:
             conn,
             application["id"],
             "unconfirmed",
-            message,
+            f"{SUBMIT_UNREADABLE_MESSAGE} ({message})",
         )
         self.notify(conn, application, "unconfirmed")
 

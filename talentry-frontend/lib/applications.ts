@@ -161,7 +161,7 @@ export const STATUS_TEXT: Record<Status, [string, string]> = {
   submitted: ['Submitted', 'The application was sent.'],
   unconfirmed: ['Check this one', 'Submission needs a quick check. The panel below says what to do.'],
   failed: ['Stopped', 'It could not finish. Your answers are kept, so Try again resumes.'],
-  cancelled: ['Cancelled', 'You cancelled this application.'],
+  cancelled: ['Withdrawn', 'You withdrew this application. Nothing was sent to the employer.'],
 }
 
 export const WORKING: Status[] = ['queued', 'in_progress', 'approved', 'submitting', 'awaiting_code']

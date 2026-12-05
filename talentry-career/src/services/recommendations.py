@@ -82,6 +82,9 @@ FROM job_recommendations r
 JOIN jobs j ON j.id = r.job_id
 LEFT JOIN companies c ON c.slug = j.company_slug
 WHERE r.user_id = %s
+  -- A job can close between refreshes. Showing it would hand the candidate a
+  -- dead apply link (and the agent would reject it as "closed").
+  AND j.status = 'open'
   -- A list can be generated before an application is made. Hide those rows
   -- immediately instead of waiting for the next refresh.
   AND NOT EXISTS (

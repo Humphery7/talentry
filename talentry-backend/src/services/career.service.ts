@@ -3,7 +3,10 @@
 import { env } from '../config/env.js';
 import { HttpError } from '../utils/http-error.js';
 
-const CAREER_TIMEOUT_MS = 120_000;
+// Must stay above the career service's own model budget (see
+// GEMINI_TIMEOUT_MS × GEMINI_ATTEMPTS) so a slow Gemini call produces the
+// career service's friendly error rather than a bare 504 from this layer.
+const CAREER_TIMEOUT_MS = 180_000;
 
 async function request<T>(path: string, init: RequestInit): Promise<T> {
   let response: Response;

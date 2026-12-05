@@ -91,15 +91,40 @@ def missing_setup(
     return []
 
 
-def recover_stale(conn: psycopg.Connection, minutes: int) -> None:
+def recover_stale(
+    conn: psycopg.Connection,
+    minutes: int,
+    max_attempts: int = 3,
+) -> None:
+    # A run that dies without an exception (a hung browser call, a killed
+    # process) leaves the row in progress. Requeue it, but count the attempt:
+    # otherwise the same page can hang forever and be retried every few
+    # minutes without ever giving up.
     conn.execute(
         """
         UPDATE agent_applications
-        SET status = 'queued', updated_at = now()
+        SET status = CASE
+              WHEN attempts + 1 >= %s THEN 'failed'
+              ELSE 'queued'
+            END,
+            attempts = attempts + 1,
+            error = CASE
+              WHEN attempts + 1 >= %s THEN
+                'Talentry could not get past this page after several tries. '
+                'Open the employer''s site and finish the application there, '
+                'or click “Try again” to retry later.'
+              ELSE 'Talentry stopped unexpectedly while filling this in; retrying.'
+            END,
+            completed_at = CASE
+              WHEN attempts + 1 >= %s THEN now()
+              ELSE NULL
+            END,
+            run_after = now(),
+            updated_at = now()
         WHERE status = 'in_progress'
           AND heartbeat_at < now() - make_interval(mins => %s)
         """,
-        (minutes,),
+        (max_attempts, max_attempts, max_attempts, minutes),
     )
     conn.execute(
         """
@@ -564,7 +589,11 @@ def notify(
         """
         INSERT INTO notifications
           (user_id, agent_application_id, kind, title, body)
-        VALUES (%s, %s, %s, %s, %s)
+        SELECT %s, %s, %s, %s, %s
+        WHERE EXISTS (
+          SELECT 1 FROM agent_applications
+          WHERE id = %s AND status <> 'cancelled'
+        )
         """,
         (
             application["user_id"],
@@ -572,6 +601,7 @@ def notify(
             kind,
             title,
             body,
+            application["id"],
         ),
     )
 

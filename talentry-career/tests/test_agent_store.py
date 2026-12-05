@@ -204,3 +204,34 @@ def test_code_answer_is_refused_when_no_page_is_being_held():
 
     with pytest.raises(store.InvalidState):
         store.answer(conn, UUID(int=1), UUID(int=2), {"code": "12345678"})
+
+
+def test_recover_stale_counts_attempts_so_a_hung_run_cannot_loop_forever():
+    conn = FakeConn(None)
+
+    store.recover_stale(conn, minutes=5, max_attempts=3)
+
+    sql, params = conn.calls[0]
+    assert "status = 'in_progress'" in sql
+    # Each stale sweep counts as an attempt, and the last one gives up.
+    assert "attempts = attempts + 1" in sql
+    assert "THEN 'failed'" in sql
+    assert params == (3, 3, 3, 5)
+
+
+def test_a_withdrawn_application_does_not_get_a_late_notification():
+    # A run can finish just after the candidate withdraws. The notification
+    # must not reappear on a row they already closed.
+    conn = FakeConn(None)
+
+    store.notify(
+        conn,
+        {"user_id": UUID(int=1), "id": UUID(int=2)},
+        "unconfirmed",
+        "Check your application",
+        "The application was sent, but it could not be confirmed.",
+    )
+
+    sql, params = conn.calls[0]
+    assert "status <> 'cancelled'" in sql
+    assert params[-1] == UUID(int=2)

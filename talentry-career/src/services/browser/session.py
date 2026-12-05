@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+import logging
 from contextlib import suppress
 from pathlib import Path
 from typing import Any
@@ -18,6 +20,14 @@ from config.settings import settings
 
 from .safety import SUBMIT_GUARD_SCRIPT
 from .tools import PageTools
+
+log = logging.getLogger("talentry.browser")
+
+# A screenshot is diagnostic only. Some employer pages never finish painting
+# (a hung ad or analytics frame), and an unbounded full-page screenshot would
+# then sit on the page's 30s timeout. That is exactly what made a submit look
+# like "the site stopped responding" after the click had already gone through.
+SCREENSHOT_TIMEOUT_SECONDS = 8.0
 
 
 class BrowserSession:
@@ -135,11 +145,24 @@ class BrowserSession:
         return await self.context.new_page()
 
     async def screenshot_jpeg(self) -> bytes:
-        return await self.page.screenshot(
-            type="jpeg",
-            quality=55,
-            full_page=True,
-        )
+        try:
+            return await asyncio.wait_for(
+                self.page.screenshot(
+                    type="jpeg",
+                    quality=55,
+                    full_page=True,
+                ),
+                timeout=SCREENSHOT_TIMEOUT_SECONDS,
+            )
+        except asyncio.TimeoutError:
+            log.warning(
+                "Screenshot took longer than %.0fs; continuing without it.",
+                SCREENSHOT_TIMEOUT_SECONDS,
+            )
+            return b""
+        except Exception:  # noqa: BLE001 - the screenshot is never essential
+            log.debug("Could not capture a screenshot.", exc_info=True)
+            return b""
 
     async def render_pdf(self, html: str, path: str | Path) -> None:
         page = await self.context.new_page()

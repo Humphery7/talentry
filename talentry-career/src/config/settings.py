@@ -18,6 +18,14 @@ class Settings(BaseSettings):
 
     app_name: str = "talentry-career 0.1v"
     GEMINI_MODEL: str = "gemini-3.5-flash-lite"
+    # A single Gemini call must not be able to stall a request (or a form in
+    # "preparing") for minutes when the provider is slow. The SDK retries on
+    # its own; these bound both the call and the number of retries. The total
+    # (attempts × timeout, plus backoff) stays under the backend's
+    # CAREER_TIMEOUT_MS so the user gets a clean "try again" instead of a 504
+    # after the API has already given up on the request.
+    GEMINI_TIMEOUT_MS: int = 75_000
+    GEMINI_ATTEMPTS: int = 2
     # Ranking runs on the lite model: the full flash models are frequently
     # under heavy demand and can take 90s+ to return a 503, which is worse for
     # the user than a fast, reliable list. The prompt does the quality work.

@@ -2208,7 +2208,49 @@ class Agent:
         result = await self.tools.click_element(button.element_id)
         if not result.ok:
             raise ActionError(result.message)
-        return await self.read_outcome()
+        try:
+            return await self.read_outcome()
+        except store.Cancelled:
+            raise
+        except Exception as exc:  # noqa: BLE001 - the click already happened
+            # Once Submit has been clicked we can no longer claim "nothing was
+            # submitted". A timeout reading the page is not a failed
+            # application: it is an unknown outcome, and saying "the site
+            # stopped responding" invited the candidate to retry and submit a
+            # second time. Record the uncertainty instead.
+            self._record_unreadable_submit(exc)
+            return "unconfirmed"
+
+    def _record_unreadable_submit(self, exc: Exception) -> None:
+        message = (
+            "Talentry clicked Submit, but the employer’s page did not finish "
+            "responding, so it could not read the confirmation. The "
+            "application may already have gone through. Check your email (and "
+            "the employer’s site) for a receipt before choosing “It didn’t, "
+            "try again” — that submits it a second time."
+        )
+        try:
+            store.finish(
+                self.conn,
+                self.application_id,
+                "unconfirmed",
+                result={
+                    "outcome": "submit_unreadable",
+                    "error": str(exc)[:300],
+                },
+                error=message,
+            )
+        except store.Cancelled:
+            # The candidate changed the row (for example marked it submitted)
+            # while we were reading the page. Their choice wins.
+            return
+        try:
+            self.log(
+                "unconfirmed",
+                f"Could not read the page after submit: {exc}",
+            )
+        except Exception:  # noqa: BLE001 - the outcome is already recorded
+            pass
 
     async def _look(self) -> tuple[FormObservation, str]:
         """Inspect the page and grab the screenshot the user will see."""

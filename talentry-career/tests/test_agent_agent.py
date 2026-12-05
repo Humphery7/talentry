@@ -1543,3 +1543,35 @@ def test_optional_cover_letter_slot_triggers_generation(monkeypatch) -> None:
 
     # The slot is optional, but it exists, so the letter is prepared for it.
     assert ("cover_letter", "generated") in added
+
+
+# --- a submit whose result cannot be read is not a failure -----------------
+
+
+def test_unreadable_submit_is_recorded_as_an_unknown_outcome(monkeypatch) -> None:
+    value = agent()
+    captured: dict[str, object] = {}
+
+    def fake_finish(
+        conn: object,
+        application_id: object,
+        status: str,
+        **columns: object,
+    ) -> None:
+        captured["status"] = status
+        captured.update(columns)
+
+    monkeypatch.setattr(agent_module.store, "finish", fake_finish)
+    monkeypatch.setattr(value, "log", lambda *args, **kwargs: None)
+
+    value._record_unreadable_submit(TimeoutError("Timeout 30000ms exceeded"))
+
+    assert captured["status"] == "unconfirmed"
+    result = captured["result"]
+    assert isinstance(result, dict)
+    assert result["outcome"] == "submit_unreadable"
+    message = captured["error"]
+    assert isinstance(message, str)
+    # The candidate must be told the submit was clicked, not that it failed.
+    assert "may already have gone through" in message
+    assert "second time" in message

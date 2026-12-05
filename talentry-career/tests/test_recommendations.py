@@ -124,6 +124,12 @@ def test_saved_recommendations_hide_jobs_applied_to_after_generation():
     assert "a.status <> 'cancelled'" in READ
 
 
+def test_saved_recommendations_hide_jobs_that_have_closed():
+    # A job can close between refreshes; a saved list must not keep offering
+    # a dead apply link.
+    assert "j.status = 'open'" in READ
+
+
 def test_candidates_do_not_hard_filter_on_seniority():
     # Seniority belongs to the ranking prompt, where the model can weigh the
     # whole profile. The similarity stage must not remove jobs by label alone.

@@ -28,3 +28,37 @@ def test_unknown_errors_get_a_calm_sentence():
     assert explain(ValueError("key 'foo' not found")) == (
         "Something went wrong while Talentry was filling in the form."
     )
+
+
+def test_a_submit_that_cannot_be_read_is_not_reported_as_a_failure(monkeypatch):
+    import asyncio
+
+    from services.agent_applications import worker as worker_module
+
+    captured: dict[str, object] = {}
+
+    def fake_finish(conn, application_id, status, **columns):
+        captured["status"] = status
+        captured.update(columns)
+
+    monkeypatch.setattr(worker_module.store, "finish", fake_finish)
+    monkeypatch.setattr(worker_module.store, "event", lambda *a, **k: None)
+    monkeypatch.setattr(worker_module.Worker, "notify", lambda *a, **k: None)
+
+    worker = worker_module.Worker()
+    asyncio.run(
+        worker.unconfirmed(
+            object(),
+            {"id": "app-1"},
+            "Timeout 30000ms exceeded",
+        )
+    )
+
+    assert captured["status"] == "unconfirmed"
+    result = captured["result"]
+    assert isinstance(result, dict)
+    assert result["outcome"] == "submit_unreadable"
+    error = captured["error"]
+    assert isinstance(error, str)
+    assert "may already have gone through" in error
+    assert "second time" in error
