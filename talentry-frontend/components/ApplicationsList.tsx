@@ -86,8 +86,7 @@ export default function ApplicationsList() {
       {GROUPS.map(([title, statuses]) => {
         const all = rows.filter(row => statuses.includes(row.status))
         if (!all.length) return null
-        const collapsible = title !== 'Done'
-        const list = collapsible && !expanded[title] ? all.slice(0, PREVIEW_LIMIT) : all
+        const list = expanded[title] ? all : all.slice(0, PREVIEW_LIMIT)
         const hidden = all.length - list.length
         return (
           <section key={title} style={{ marginBottom: 28 }}>
@@ -122,7 +121,7 @@ export default function ApplicationsList() {
                 </button>
               </p>
             )}
-            {collapsible && expanded[title] && all.length > PREVIEW_LIMIT && (
+            {expanded[title] && all.length > PREVIEW_LIMIT && (
               <p className="m" style={{ margin: '12px 0 0' }}>
                 <button
                   type="button"
@@ -136,9 +135,8 @@ export default function ApplicationsList() {
             )}
             {title === 'Done' && moreSubmitted && (
               <p className="m" style={{ margin: '12px 0 0' }}>
-                Showing the {submittedShown} most recent of {data.submittedTotal}.{' '}
                 <Link href="/applications/submitted" style={{ textDecoration: 'underline' }}>
-                  View all submitted
+                  View all {data.submittedTotal} submitted
                 </Link>
               </p>
             )}
