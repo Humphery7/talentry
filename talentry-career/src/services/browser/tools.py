@@ -25,7 +25,7 @@ from schemas.browser import (
 )
 
 from .errors import OptionNotFound, SubmitBlocked, ToolError
-from .safety import BOT_RE, CONFIRM_RE, NEXT_RE, SUBMIT_RE
+from .safety import APPLY_RE, BOT_RE, CONFIRM_RE, NEXT_RE, SUBMIT_RE
 
 logger = logging.getLogger(__name__)
 
@@ -1404,6 +1404,15 @@ class PageTools:
             return False
         if info.tag == "input" and info.type == "submit":
             return True
+        # A plain "Apply" control opens the form; it is not the button that
+        # sends it. Recruitee keeps the form in a hidden tab, so the page also
+        # holds its upload fields, which made the submit guard treat its
+        # Apply tab as a submit and refuse to open the form. "Apply and
+        # submit" still counts as a submit.
+        if APPLY_RE.search(text) and not SUBMIT_RE.search(
+            text.replace("Apply", "").replace("apply", "")
+        ):
+            return False
         return bool(SUBMIT_RE.search(text))
 
     def _resolve(

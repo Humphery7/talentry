@@ -904,3 +904,25 @@ async def _dismiss_a_consent_overlay() -> None:
 
 def test_a_consent_overlay_is_dismissed_before_a_click() -> None:
     asyncio.run(_dismiss_a_consent_overlay())
+
+
+def test_an_apply_control_is_not_treated_as_submit() -> None:
+    # Recruitee's Apply tab opens the form. The page also has hidden upload
+    # fields, so the submit guard must not mistake the tab for a send button.
+    apply_tab = ElementInfo(
+        id="apply", tag="button", role="tab", text="Apply"
+    )
+    assert PageTools._looks_like_submit(apply_tab) is False
+
+    apply_now = ElementInfo(id="apply-now", tag="a", text="Apply now")
+    assert PageTools._looks_like_submit(apply_now) is False
+
+    submit = ElementInfo(
+        id="send", tag="button", text="Submit application"
+    )
+    assert PageTools._looks_like_submit(submit) is True
+
+    both = ElementInfo(
+        id="both", tag="button", text="Apply and submit"
+    )
+    assert PageTools._looks_like_submit(both) is True
