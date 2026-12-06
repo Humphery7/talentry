@@ -13,11 +13,27 @@ const GROUPS: [string, Status[]][] = [
   ['Problems', ['failed']],
 ]
 
+// A busy account can collect hundreds of finished applications. Each group
+// shows its newest few first; "Show all" expands the rest in place so the
+// active work stays at the top of the page.
+const PREVIEW_LIMIT = 6
+
+const linkButton = {
+  background: 'none',
+  border: 'none',
+  padding: 0,
+  font: 'inherit',
+  color: 'inherit',
+  textDecoration: 'underline',
+  cursor: 'pointer',
+} as const
+
 export default function ApplicationsList() {
   const [data, setData] = useState<ApplicationList | null>(null)
   const [msg, setMsg] = useState('')
   const [authed, setAuthed] = useState(true)
   const [busy, setBusy] = useState(false)
+  const [expanded, setExpanded] = useState<Record<string, boolean>>({})
 
   const load = useCallback(async () => {
     if (!loadSession()) { setAuthed(false); return }
@@ -68,8 +84,11 @@ export default function ApplicationsList() {
       {msg && <p className="m" role="status" style={{ marginBottom: 16 }}>{msg}</p>}
       {rows.length === 0 && <div className="panel empty"><b>No applications yet</b>Open a job and choose “Apply with Talentry”.</div>}
       {GROUPS.map(([title, statuses]) => {
-        const list = rows.filter(row => statuses.includes(row.status))
-        if (!list.length) return null
+        const all = rows.filter(row => statuses.includes(row.status))
+        if (!all.length) return null
+        const collapsible = title !== 'Done'
+        const list = collapsible && !expanded[title] ? all.slice(0, PREVIEW_LIMIT) : all
+        const hidden = all.length - list.length
         return (
           <section key={title} style={{ marginBottom: 28 }}>
             <h3 style={{ fontSize: 16, margin: '0 0 12px' }}>{title}</h3>
@@ -90,6 +109,31 @@ export default function ApplicationsList() {
                 </Link>
               ))}
             </div>
+            {hidden > 0 && (
+              <p className="m" style={{ margin: '12px 0 0' }}>
+                Showing the {list.length} most recent of {all.length}.{' '}
+                <button
+                  type="button"
+                  style={linkButton}
+                  aria-expanded={false}
+                  onClick={() => setExpanded(previous => ({ ...previous, [title]: true }))}
+                >
+                  Show all
+                </button>
+              </p>
+            )}
+            {collapsible && expanded[title] && all.length > PREVIEW_LIMIT && (
+              <p className="m" style={{ margin: '12px 0 0' }}>
+                <button
+                  type="button"
+                  style={linkButton}
+                  aria-expanded
+                  onClick={() => setExpanded(previous => ({ ...previous, [title]: false }))}
+                >
+                  Show less
+                </button>
+              </p>
+            )}
             {title === 'Done' && moreSubmitted && (
               <p className="m" style={{ margin: '12px 0 0' }}>
                 Showing the {submittedShown} most recent of {data.submittedTotal}.{' '}
