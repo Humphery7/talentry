@@ -51,6 +51,7 @@ from . import (
     wecruit,
     welcometothejungle,
     woowa,
+    workable,
 )
 
 DiscoverFn = Callable[[Board, httpx.AsyncClient], Awaitable[list[Job]]]
@@ -99,6 +100,7 @@ REGISTRY: dict[str, DiscoverFn] = {
     "job51": job51.discover,
     "welcometothejungle": welcometothejungle.discover,
     "woowa": woowa.discover,
+    "workable": workable.discover,
 }
 
 

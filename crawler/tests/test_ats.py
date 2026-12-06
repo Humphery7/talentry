@@ -49,6 +49,7 @@ from talentry_crawler.ats import (
     wecruit,
     welcometothejungle,
     woowa,
+    workable,
 )
 from talentry_crawler.models import Board
 
@@ -117,6 +118,84 @@ async def test_ashby_reads_jobs():
 
     assert [j.title for j in jobs] == ["Designer"]
     assert jobs[0].locations == ["Remote", "Berlin"]
+
+
+async def test_workable_reads_jobs():
+    board = Board("acme", "acme-workable", "https://apply.workable.com/acme/", "workable")
+
+    def reply(request):
+        assert request.url.path == "/api/v1/widget/accounts/acme"
+        assert request.url.params["details"] == "true"
+        return httpx.Response(
+            200,
+            json={
+                "name": "Acme",
+                "jobs": [
+                    {
+                        "title": "  Payments   Analyst ",
+                        "shortcode": "ABC123",
+                        "url": "https://apply.workable.com/j/ABC123",
+                        "description": "<p>Build things</p>",
+                        "employment_type": "Full-time",
+                        "telecommuting": True,
+                        "department": "Finance",
+                        "experience": "Mid-Senior level",
+                        "published_on": "2026-10-23",
+                        "locations": [
+                            {"city": "Lagos", "region": "Lagos", "country": "Nigeria"},
+                            {"city": "Lagos", "region": "Lagos", "country": "Nigeria"},
+                            {"country": "Ghana"},
+                        ],
+                    },
+                    {"title": "Shortcode only", "shortcode": "DEF456"},
+                    {"title": "No url, no shortcode, skipped"},
+                ],
+            },
+        )
+
+    async with client_replying(reply) as client:
+        jobs = await workable.discover(board, client)
+
+    assert [j.title for j in jobs] == ["Payments Analyst", "Shortcode only"]
+    job = jobs[0]
+    assert job.url == "https://apply.workable.com/j/ABC123"
+    assert job.description == "<p>Build things</p>"
+    assert job.locations == ["Lagos, Lagos, Nigeria", "Ghana"]
+    assert job.employment_type == "Full-time"
+    assert job.workplace_type == "remote"
+    assert job.date_posted == "2026-10-23"
+    assert job.external_id == "ABC123"
+    assert job.metadata == {
+        "department": "Finance",
+        "experience": "Mid-Senior level",
+        "shortcode": "ABC123",
+    }
+    assert jobs[1].url == "https://apply.workable.com/j/DEF456"
+
+
+async def test_workable_prefers_the_configured_token():
+    board = Board(
+        "acme",
+        "acme-workable",
+        "https://www.acme.com/vacancies",
+        "workable",
+        {"token": "acme-careers"},
+    )
+
+    def reply(request):
+        assert request.url.path == "/api/v1/widget/accounts/acme-careers"
+        return httpx.Response(200, json={"jobs": []})
+
+    async with client_replying(reply) as client:
+        assert await workable.discover(board, client) == []
+
+
+async def test_workable_unknown_board_says_gone(board):
+    board = Board("acme", "acme-workable", "https://apply.workable.com/acme/", "workable")
+
+    async with client_replying(lambda r: httpx.Response(404)) as client:
+        with pytest.raises(LookupError, match="board gone"):
+            await workable.discover(board, client)
 
 
 async def test_lever_follows_pages_until_a_short_page(monkeypatch):
@@ -593,6 +672,7 @@ def test_new_providers_are_registered():
     assert get_discoverer("job51") is job51.discover
     assert get_discoverer("welcometothejungle") is welcometothejungle.discover
     assert get_discoverer("woowa") is woowa.discover
+    assert get_discoverer("workable") is workable.discover
 
 
 async def test_bamboohr_reads_listing_and_detail():
