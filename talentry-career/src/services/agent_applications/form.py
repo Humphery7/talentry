@@ -174,6 +174,7 @@ def _field(element: ElementInfo, pos: int, key: str) -> FormField | None:
         section=element.section,
         maxlength=element.maxlength,
         sensitive=bool(classify(label, element.section or "")),
+        visible=element.visible,
     )
 
 
@@ -216,6 +217,7 @@ def _radio_field(
         pos=pos,
         section=first.section,
         sensitive=bool(classify(label, first.section or "")),
+        visible=any(element.visible for element in elements),
     )
 
 

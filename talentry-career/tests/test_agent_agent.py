@@ -95,6 +95,7 @@ def field(
     value: str = "",
     section: str | None = None,
     options: list[FormOption] | None = None,
+    visible: bool = True,
 ) -> FormField:
     return FormField(
         element_id=element_id,
@@ -106,6 +107,7 @@ def field(
         value=value,
         section=section,
         options=options or [],
+        visible=visible,
     )
 
 
@@ -622,6 +624,75 @@ def test_submit_waits_for_a_form_that_paints_after_the_page_loads(
 
     # A page that is still blank is not a page without a submit button.
     assert value._submit(observation).text == "Submit Application"
+    assert reads == []
+
+
+def test_hidden_application_tab_is_opened_before_looking_for_submit(
+    monkeypatch,
+) -> None:
+    value = agent()
+
+    async def no_sleep(seconds: float) -> None:
+        return None
+
+    monkeypatch.setattr(agent_module.asyncio, "sleep", no_sleep)
+
+    # Recruitee keeps the whole form in a hidden tab. Its file inputs are
+    # still read, so the page looked like a form with only an upload field.
+    hidden = FormObservation(
+        url="https://example.com/o/job",
+        title="Job details",
+        text="",
+        fields=[
+            field(
+                "cv",
+                "CV or resume",
+                kind="file",
+                action="upload",
+                required=True,
+                visible=False,
+            )
+        ],
+        buttons=[
+            FormButton(element_id="apply-tab", text="Apply", kind="button"),
+            FormButton(element_id="share", text="Share job", kind="button"),
+        ],
+    )
+    ready = FormObservation(
+        url="https://example.com/o/job",
+        title="Application",
+        text="",
+        fields=[
+            field("name", "Full name", required=True),
+            field(
+                "cv",
+                "CV or resume",
+                kind="file",
+                action="upload",
+                required=True,
+            ),
+        ],
+        buttons=[
+            FormButton(
+                element_id="send",
+                text="Send",
+                kind="button",
+                is_submit=True,
+            )
+        ],
+    )
+    reads = [hidden, ready]
+
+    async def read() -> FormObservation:
+        return reads.pop(0)
+
+    value._read = read  # type: ignore[method-assign]
+    value.log = lambda *args, **kwargs: None  # type: ignore[method-assign]
+
+    observation = asyncio.run(value._await_form())
+
+    assert ("click", "apply-tab", "") in value.tools.calls
+    assert value._submit(observation).text == "Send"
     assert reads == []
 
 

@@ -2033,7 +2033,7 @@ class Agent:
                     continue
                 break
 
-            if not observation.fields:
+            if not any(field.visible for field in observation.fields):
                 apply_button = self._apply(observation)
                 if apply_button and nexts < 3:
                     nexts += 1
@@ -2120,6 +2120,12 @@ class Agent:
                 "I could not find the application form.",
                 "The page did not show any form fields.",
             )
+        elif not any(field.visible for field in observation.fields):
+            self.manual(
+                "I could not find the application form.",
+                "Only hidden upload fields were on the page, so there was "
+                "nothing I could fill in.",
+            )
         for message in observation.errors:
             self.warn(message)
 
@@ -2182,12 +2188,32 @@ class Agent:
         """
         observation = await self._read()
         waited = 0.0
+        applied = 0
         while (
             self._submit(observation) is None
             and not observation.signals.confirmation
             and not observation.signals.captcha
             and waited < seconds
         ):
+            # Recruitee and similar boards keep the application form in a
+            # hidden tab until its “Apply” tab is activated. Their hidden file
+            # inputs are still collected, so the page looked like a form with
+            # three fields and no submit button. Open the tab before waiting.
+            apply_button = self._apply(observation)
+            if (
+                applied < 2
+                and apply_button is not None
+                and not any(field.visible for field in observation.fields)
+            ):
+                applied += 1
+                result = await self.tools.click_element(
+                    apply_button.element_id
+                )
+                if not result.ok:
+                    raise ActionError(result.message)
+                self.log("apply", f"Clicked “{apply_button.text}”.")
+                observation = await self._read()
+                continue
             await asyncio.sleep(1.0)
             waited += 1.0
             observation = await self._read()

@@ -36,6 +36,11 @@ class FormField(BaseModel):
     section: str | None = None
     maxlength: int | None = None
     sensitive: bool = False
+    # File inputs are collected even when the site hides the native control
+    # behind a styled uploader, so this records whether the field itself could
+    # be seen. A form tab that is still hidden otherwise looks like a form
+    # with three upload fields and no submit button.
+    visible: bool = True
 
 
 class FormButton(BaseModel):

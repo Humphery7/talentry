@@ -341,3 +341,40 @@ def test_lever_card_questions_use_the_visible_question_text() -> None:
         "Indeed! 🚀",
         "Not yet 😵",
     ]
+
+
+def test_hidden_upload_field_is_marked_invisible() -> None:
+    # Recruitee keeps its whole application form inside a hidden tab. The
+    # native file inputs are still collected because uploaders often hide
+    # them, so the field has to remember that it could not be seen.
+    inspection = PageInspection(
+        url="https://example.com/o/job",
+        title="Job details",
+        text="",
+        ready_state="complete",
+        signals=PageSignals(),
+        elements=[
+            element(
+                id="cv",
+                tag="input",
+                type="file",
+                label="CV or resume",
+                name="candidate.cv",
+                required=True,
+                visible=False,
+            ),
+            element(
+                id="name",
+                tag="input",
+                type="text",
+                label="Full name",
+                name="candidate.name",
+            ),
+        ],
+    )
+
+    observation = build_observation(inspection)
+    by_id = {field.element_id: field for field in observation.fields}
+
+    assert by_id["cv"].visible is False
+    assert by_id["name"].visible is True
