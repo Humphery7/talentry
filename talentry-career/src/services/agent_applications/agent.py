@@ -2006,7 +2006,7 @@ class Agent:
         for step in range(settings.AGENT_MAX_STEPS):
             inspection = await self.tools.inspect_page()
             observation = build_observation(inspection)
-            if observation.fields:
+            if any(field.visible for field in observation.fields):
                 empties = 0
             self.check_blockers(observation)
             self.ensure_documents(observation)
@@ -2019,7 +2019,9 @@ class Agent:
                 f"{len(todo)} unresolved.",
             )
 
-            if observation.fields and not todo:
+            if any(
+                field.visible for field in observation.fields
+            ) and not todo:
                 next_button = self._next(observation)
                 if next_button and nexts < 5:
                     nexts += 1

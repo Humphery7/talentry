@@ -627,6 +627,103 @@ def test_submit_waits_for_a_form_that_paints_after_the_page_loads(
     assert reads == []
 
 
+def test_prepare_opens_a_hidden_apply_tab_instead_of_finishing(
+    monkeypatch,
+) -> None:
+    value = agent()
+
+    hidden = FormObservation(
+        url="https://example.com/o/job",
+        title="Job details",
+        text="",
+        fields=[
+            field(
+                "cv",
+                "CV or resume",
+                kind="file",
+                action="upload",
+                required=True,
+                visible=False,
+            )
+        ],
+        buttons=[
+            FormButton(element_id="apply-tab", text="Apply", kind="button"),
+            FormButton(element_id="share", text="Share job", kind="button"),
+        ],
+    )
+    ready = FormObservation(
+        url="https://example.com/o/job",
+        title="Application",
+        text="",
+        fields=[
+            field("name", "Full name", required=True),
+            field(
+                "cv",
+                "CV or resume",
+                kind="file",
+                action="upload",
+                required=True,
+            ),
+        ],
+        buttons=[
+            FormButton(
+                element_id="send",
+                text="Send",
+                kind="button",
+                is_submit=True,
+            )
+        ],
+    )
+    observations = [hidden, ready, ready, ready]
+    finished: list[FormObservation] = []
+
+    class Tools(FakeTools):
+        async def navigate(self, url: str) -> ActionResult:
+            self.calls.append(("navigate", url, ""))
+            return ActionResult(ok=True, message="")
+
+        async def dismiss_consent(self) -> bool:
+            self.calls.append(("consent", "", ""))
+            return False
+
+        async def inspect_page(self) -> object:
+            self.calls.append(("inspect", "", ""))
+            return object()
+
+    async def settle(observation: FormObservation) -> list[object]:
+        return []
+
+    async def draft_open_answers(observation: FormObservation) -> int:
+        return 0
+
+    async def finish_prepare(observation: FormObservation) -> str:
+        finished.append(observation)
+        return "pending_approval"
+
+    value.tools = Tools()
+    value.settle = settle  # type: ignore[method-assign]
+    value.ensure_documents = lambda observation: None  # type: ignore[method-assign]
+    value.check_blockers = lambda observation: None  # type: ignore[method-assign]
+    value.checkpoint = lambda: None  # type: ignore[method-assign]
+    value.draft_open_answers = draft_open_answers  # type: ignore[method-assign]
+    value.drop_stale_questions = lambda observation, navigated: None  # type: ignore[method-assign]
+    value.finish_prepare = finish_prepare  # type: ignore[method-assign]
+    value.log = lambda *args, **kwargs: None  # type: ignore[method-assign]
+    monkeypatch.setattr(
+        agent_module,
+        "build_observation",
+        lambda _inspection: observations.pop(0),
+    )
+
+    status = asyncio.run(value.prepare("https://example.com/o/job"))
+
+    assert status == "pending_approval"
+    # The hidden tab is opened before the plan is finished, so the candidate
+    # reviews the real fields instead of three invisible uploads.
+    assert ("click", "apply-tab", "") in value.tools.calls
+    assert finished == [ready]
+
+
 def test_hidden_application_tab_is_opened_before_looking_for_submit(
     monkeypatch,
 ) -> None:
