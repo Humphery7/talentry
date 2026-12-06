@@ -29,6 +29,11 @@ with _SHARED_FILE.open(encoding="utf-8") as _fh:
 REGIONS: dict[str, dict[str, Any]] = {
     region["slug"]: region for region in _SHARED["regions"]
 }
+# Slugs that used to stand for several regions. `mena` was split into
+# `middle-east` and `africa`; expanding it keeps saved coach scopes working.
+LEGACY_REGION_ALIASES: dict[str, list[str]] = {
+    "mena": ["middle-east", "africa"],
+}
 # One alternation per region: far cheaper for Postgres than one pass per pattern.
 REGION_PATTERNS: dict[str, str] = {
     slug: "(" + "|".join(region["patterns"]) + ")"
@@ -192,15 +197,19 @@ def build_where(
                 if slug == "other":
                     # "Other" means: no region claims any of the job's locations.
                     wants_other = True
-                elif slug in REGIONS:
-                    known = (region_locations or {}).get(slug)
-                    if known:
-                        exact.extend(known)
-                    else:
-                        patterns.append(REGION_PATTERNS[slug])
-                else:
-                    # Free text, e.g. an old link with `loc=Berlin`.
-                    likes.append(f"%{value}%")
+                    continue
+                # A legacy slug such as `mena` expands to its replacement regions.
+                aliased = slug in LEGACY_REGION_ALIASES
+                for name in LEGACY_REGION_ALIASES.get(slug, [slug]):
+                    if name in REGIONS:
+                        known = (region_locations or {}).get(name)
+                        if known:
+                            exact.extend(known)
+                        else:
+                            patterns.append(REGION_PATTERNS[name])
+                    elif not aliased:
+                        # Free text, e.g. an old link with `loc=Berlin`.
+                        likes.append(f"%{value}%")
 
             ors: list[str] = []
             if exact:

@@ -72,6 +72,15 @@ export const REGION_BY_SLUG: Record<
 > = Object.fromEntries(REGION_REGEXES.map((r) => [r.slug, r]));
 
 /**
+ * Slugs that used to stand for several regions. `mena` was split into
+ * `middle-east` and `africa`; expanding it keeps old links and saved
+ * career-coach scopes working instead of silently matching nothing.
+ */
+export const LEGACY_REGION_ALIASES: Record<string, string[]> = {
+  mena: ['middle-east', 'africa'],
+};
+
+/**
  * Workplace filter fallbacks for jobs that never set `workplace_type` but say
  * it in the location text ("Remote", "Distributed", "San Mateo Hybrid").
  */

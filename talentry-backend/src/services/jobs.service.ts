@@ -3,6 +3,7 @@ import { HttpError } from '../utils/http-error.js';
 import type { JobsQuery } from '../validators/jobs.validator.js';
 import {
   ALL_LOCATION_REGEX,
+  LEGACY_REGION_ALIASES,
   REGION_BY_SLUG,
   REGION_REGEXES,
   WORKPLACE_LOCATION_PATTERNS,
@@ -200,11 +201,15 @@ export function buildWhere(
       const key = value.toLowerCase();
       if (key === 'other') wantsOther = true;
       else {
-        const region = REGION_BY_SLUG[key];
-        const known = regionLocs?.get(key);
-        if (known?.length) exact.push(...known);
-        else if (region) regexes.push(region.pattern);
-        else likes.push(`%${value}%`);
+        // A legacy slug such as `mena` expands to its replacement regions.
+        const slugs = LEGACY_REGION_ALIASES[key] ?? [key];
+        for (const slug of slugs) {
+          const region = REGION_BY_SLUG[slug];
+          const known = regionLocs?.get(slug);
+          if (known?.length) exact.push(...known);
+          else if (region) regexes.push(region.pattern);
+          else if (!LEGACY_REGION_ALIASES[key]) likes.push(`%${value}%`);
+        }
       }
     }
     const parts: string[] = [];

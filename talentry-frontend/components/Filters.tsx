@@ -81,7 +81,7 @@ function Keywords({ value, onChange, onApply }: { value: string; onChange: (v: s
 export const FILTER_FALLBACK: Pick<JobFacets, 'locations' | 'levels' | 'workplaces' | 'types'> = {
   locations: [
     ['us', 'United States'], ['europe', 'Europe'], ['india', 'India'], ['apac', 'Asia-Pacific'],
-    ['canada', 'Canada'], ['latam', 'Latin America'], ['mena', 'Middle East & Africa'], ['other', 'Other'],
+    ['canada', 'Canada'], ['latam', 'Latin America'], ['middle-east', 'Middle East'], ['africa', 'Africa'], ['other', 'Other'],
   ].map(([slug, label]) => ({ slug, label, count: 0 })),
   levels: ['Junior level', 'Mid level', 'Senior level'].map(label => ({ slug: label, label, count: 0 })),
   workplaces: [['remote', 'Remote'], ['hybrid', 'Hybrid'], ['onsite', 'On-site']].map(([slug, label]) => ({ slug, label, count: 0 })),
