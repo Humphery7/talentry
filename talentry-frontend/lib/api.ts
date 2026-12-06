@@ -117,10 +117,25 @@ export async function getJob(id: number): Promise<JobDetail | undefined> {
   return { ...mapJob(b), description: b.description ?? null }
 }
 
-export async function getCompanies(): Promise<BackendCompany[]> {
-  const r = await fetch(`${API_BASE}/companies?limit=100`, { cache: 'no-store' })
+export interface CompanyList {
+  companies: BackendCompany[]
+  total: number
+}
+
+export async function getCompanies(search = ''): Promise<CompanyList> {
+  const params = new URLSearchParams({ limit: '100' })
+  const query = search.trim()
+  if (query) params.set('search', query)
+  const r = await fetch(`${API_BASE}/companies?${params}`, { cache: 'no-store' })
   if (!r.ok) throw new Error(`Backend ${r.status}`)
-  return (await r.json()).data as BackendCompany[]
+  const body = await r.json() as {
+    data: BackendCompany[]
+    meta?: { total?: number }
+  }
+  return {
+    companies: body.data,
+    total: body.meta?.total ?? body.data.length,
+  }
 }
 
 export interface LiveCounts {

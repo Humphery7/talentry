@@ -215,6 +215,13 @@ h1{font-weight:400;margin:68px 0 20px}.stats{color:#a3a3a8;padding-left:12px}
 .ph h1{margin:68px 0 8px}.ph p{color:var(--mute);margin-bottom:28px}
 .cgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:24px}
 .cc{text-align:left;background:var(--card);border-radius:24px;padding:24px;display:grid;gap:12px;transition:transform .4s var(--ease)}.cc:hover{transform:translateY(-4px)}.cc b{font-size:20px}.m{color:var(--mute);font-size:14px}
+.companysearch{display:grid;gap:8px;max-width:560px;margin:0 0 28px}
+.companysearch-box{position:relative;display:flex;align-items:center}
+.companysearch-box>svg{position:absolute;left:18px;font-size:18px;color:var(--mute);pointer-events:none}
+.companysearch-box .f{padding-left:48px;padding-right:48px}
+.companysearch-box .f::-webkit-search-cancel-button{display:none}
+.companysearch-clear{position:absolute;right:12px;width:32px;height:32px;border-radius:99px;background:var(--pill);color:var(--mute);font-size:18px;line-height:1;display:grid;place-items:center;transition:background-color .2s,color .2s}
+.companysearch-clear:hover{background:var(--line);color:var(--ink)}
 .about-lead{max-width:860px}.about-lead h2,.about-section h2{font-size:clamp(20px,2.4vw,26px);font-weight:600;letter-spacing:-.02em;margin-bottom:12px}
 .about-lead p,.about-section>p{color:var(--mute);font-size:16px;line-height:1.65;max-width:72ch}.about-lead p+p{margin-top:12px}
 .about-section{margin-top:44px}.about-section>p{margin-bottom:20px}.about-section a.cc{text-decoration:none}.about-section .cc .m{line-height:1.5}
