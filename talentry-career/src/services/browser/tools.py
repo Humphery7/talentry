@@ -1007,16 +1007,68 @@ class PageTools:
                 )
             self._require_visible(info, label)
             self._require_enabled(info, label)
+            # Styled radios and checkboxes often draw their own label over the
+            # native input. Playwright's check() then times out with "label
+            # intercepts pointer events" even though a person clicks the label
+            # every time. Try the native action briefly, then click what is
+            # actually visible and verify the state.
+            check_timeout = (
+                min(self.timeout_ms, 4_000) if self.timeout_ms > 0 else 4_000
+            )
             if checked:
-                await locator.check(timeout=self.timeout_ms)
+                try:
+                    await locator.check(timeout=check_timeout)
+                except PlaywrightError as exc:
+                    if not await self._click_covering_label(locator, checked):
+                        raise exc
             elif field_type == "radio":
                 raise ToolError("Radio buttons cannot be unchecked directly.")
             else:
-                await locator.uncheck(timeout=self.timeout_ms)
+                try:
+                    await locator.uncheck(timeout=check_timeout)
+                except PlaywrightError as exc:
+                    if not await self._click_covering_label(locator, checked):
+                        raise exc
             verb = "Checked" if checked else "Unchecked"
             return await self._success(f"{verb} '{label}'.", element_id)
         except (ToolError, PlaywrightError) as exc:
             return self._failure(element_id, exc)
+
+    @classmethod
+    async def _click_covering_label(cls, locator: Any, checked: bool) -> bool:
+        """Click the label a styled input is drawn behind, then verify it.
+
+        A label click is what a person actually does, and it fires the same
+        change event the page listens for. Some custom controls only react to
+        a real pointer, so a forced click is the last resort.
+        """
+        clicked = await cls._locator_evaluate(
+            locator,
+            """el => {
+              const label = el.labels && el.labels[0];
+              (label || el).click();
+              return true;
+            }""",
+        )
+        if not clicked:
+            return False
+        await asyncio.sleep(0.15)
+        state = await cls._locator_evaluate(
+            locator, "el => Boolean(el.checked)"
+        )
+        if bool(state) == checked:
+            return True
+        try:
+            if checked:
+                await locator.check(force=True, timeout=4_000)
+            else:
+                await locator.uncheck(force=True, timeout=4_000)
+        except PlaywrightError:
+            return False
+        state = await cls._locator_evaluate(
+            locator, "el => Boolean(el.checked)"
+        )
+        return bool(state) == checked
 
     async def upload_file(
         self,

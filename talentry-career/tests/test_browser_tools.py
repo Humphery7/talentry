@@ -926,3 +926,61 @@ def test_an_apply_control_is_not_treated_as_submit() -> None:
         id="both", tag="button", text="Apply and submit"
     )
     assert PageTools._looks_like_submit(both) is True
+
+
+COVERED_RADIO_HTML = """
+<!doctype html>
+<html>
+  <body>
+    <form>
+      <fieldset>
+        <legend>Describe your language skills / level for English?</legend>
+        <div style="position:relative; width:240px; height:28px">
+          <input id="eng-fluent" type="radio" name="eng" value="native" required>
+          <label for="eng-fluent"
+            style="position:absolute; inset:0; z-index:1; cursor:pointer">
+            Native / Fluent
+          </label>
+        </div>
+      </fieldset>
+    </form>
+  </body>
+</html>
+"""
+
+
+async def _check_a_radio_covered_by_its_label() -> None:
+    session = BrowserSession(headless=True, channel=CHANNEL)
+    try:
+        await session.start()
+    except PlaywrightError as exc:
+        message = str(exc)
+        if (
+            "Executable doesn't exist" in message
+            or "does not support" in message
+            or "missing dependencies" in message
+            or "is not found" in message
+        ):
+            pytest.skip(f"Playwright browser unavailable: {message}")
+        raise
+
+    try:
+        page = session.page
+        await page.set_content(COVERED_RADIO_HTML)
+        tools = session.tools
+        tools.timeout_ms = 1_000
+        inspection = await tools.inspect_page()
+        target = find(inspection, name="eng")
+
+        # Playwright refuses to click the input because the label covers it.
+        # Clicking the label is what a person does, and it must select it.
+        result = await tools.set_checked(target.id, True)
+
+        assert result.ok, result.message
+        assert await page.locator("#eng-fluent").is_checked()
+    finally:
+        await session.close()
+
+
+def test_a_radio_covered_by_its_label_still_gets_checked() -> None:
+    asyncio.run(_check_a_radio_covered_by_its_label())
