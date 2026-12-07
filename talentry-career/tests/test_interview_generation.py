@@ -85,17 +85,16 @@ def test_prompt_varies_by_attempt_and_carries_previous_questions() -> None:
     assert "Tell me about a time you disagreed." in prompt
 
 
-def test_prompt_leaves_the_question_count_to_the_model() -> None:
+def test_prompt_requests_a_different_exact_count_per_attempt() -> None:
     job = {"title": "Backend", "description": "Build APIs"}
     first = build_generation_prompt(job, None, attempt_no=1)
     second = build_generation_prompt(job, None, attempt_no=2)
 
-    assert "anything from 6 to" in first
-    assert "18" in first
-    assert "Do not default to the minimum" in first
-    # The prompt should not hand the model a fixed per-attempt target.
-    assert "about 9 questions" not in first
-    assert "about 10 questions" not in second
+    assert "exactly 9 questions" in first
+    assert "exactly 13 questions" in second
+    # A range is what let the model settle on the minimum every time.
+    assert "anything from 6 to" not in first
+    assert "Do not default to the minimum" not in first
 
 
 def test_generation_schema_does_not_ask_for_a_title() -> None:
@@ -107,6 +106,10 @@ def test_title_is_built_from_the_job(monkeypatch) -> None:
     monkeypatch.setattr(
         "services.interview_generation.generate_json",
         lambda **kwargs: fixed_payload(),
+    )
+    # The shared fixture has six questions, so pin this unit test's target.
+    monkeypatch.setattr(
+        "services.interview_generation._target_items", lambda attempt_no: 6
     )
 
     assessment = _generate_valid_assessment(
@@ -124,6 +127,9 @@ def test_generation_retries_once_then_succeeds(monkeypatch) -> None:
         return {"not": "an assessment"} if len(calls) == 1 else fixed_payload()
 
     monkeypatch.setattr("services.interview_generation.generate_json", fake)
+    monkeypatch.setattr(
+        "services.interview_generation._target_items", lambda attempt_no: 6
+    )
 
     assessment = _generate_valid_assessment({"title": "Backend"}, None)
 
@@ -139,6 +145,23 @@ def test_generation_stops_after_two_invalid_responses(monkeypatch) -> None:
 
     with pytest.raises(GenerationError):
         _generate_valid_assessment({"title": "Backend"}, None)
+
+
+def test_generation_retries_when_the_question_count_is_too_far_off(monkeypatch) -> None:
+    prompts: list[str] = []
+
+    def fake(**kwargs):
+        prompts.append(kwargs["input"])
+        return fixed_payload()  # six questions
+
+    monkeypatch.setattr("services.interview_generation.generate_json", fake)
+
+    with pytest.raises(GenerationError):
+        _generate_valid_assessment({"title": "Backend"}, None)
+
+    assert len(prompts) == 2
+    assert "exactly 9 questions" in prompts[0]
+    assert "expected 9 questions, got 6" in prompts[1]
 
 
 def test_generate_reuses_the_latest_attempt_by_default(monkeypatch) -> None:

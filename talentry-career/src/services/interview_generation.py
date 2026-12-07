@@ -33,8 +33,14 @@ MAX_CV_TEXT = 8_000
 MIN_SECTIONS = 3
 MIN_ITEMS_PER_SECTION = 2
 MIN_TOTAL_ITEMS = 6
-MAX_PROMPT_ITEMS = 18
 MAX_PREVIOUS_QUESTIONS = 24
+
+# A range ("6 to 18") is not enough: the model consistently picked the smallest
+# legal number, so every attempt came back with 6 questions. Asking for one exact
+# count per attempt gives each run a different shape while staying inside the
+# schema limits. The sequence is rotated by attempt number, so consecutive runs
+# never ask for the same count.
+TARGET_ITEM_COUNTS: tuple[int, ...] = (9, 13, 8, 16, 11, 6, 14, 10, 17, 12, 15, 7)
 
 SYSTEM_INSTRUCTION = """You design realistic, job-specific interview preparation assessments for one candidate.
 Use only the job and candidate profile provided. Never invent candidate experience.
@@ -289,6 +295,11 @@ def _variation(attempt_no: int) -> tuple[str, str, str]:
     return style, brief, angle
 
 
+def _target_items(attempt_no: int) -> int:
+    """The exact number of questions this attempt should contain."""
+    return TARGET_ITEM_COUNTS[(max(attempt_no, 1) - 1) % len(TARGET_ITEM_COUNTS)]
+
+
 def _previous_questions_block(questions: list[str] | None) -> str:
     if not questions:
         return ""
@@ -300,13 +311,14 @@ QUESTIONS ALREADY USED IN EARLIER ATTEMPTS
 Do not repeat these or lightly reword them. Take a clearly different direction."""
 
 
-def _retry_note(error: Exception) -> str:
+def _retry_note(error: Exception, target_items: int) -> str:
     detail = " ".join(str(error).split())[:400]
     return (
         f"The previous response was rejected: {detail}\n"
-        f"Return {MIN_SECTIONS}-{MAX_SECTIONS} sections with "
-        f"{MIN_ITEMS_PER_SECTION}-{MAX_ITEMS_PER_SECTION} items each and "
-        f"{MIN_TOTAL_ITEMS}-{MAX_PROMPT_ITEMS} items in total. Follow the schema exactly."
+        f"This attempt must contain exactly {target_items} questions in total, "
+        f"spread over {MIN_SECTIONS}-{MAX_SECTIONS} sections with "
+        f"{MIN_ITEMS_PER_SECTION}-{MAX_ITEMS_PER_SECTION} items each. "
+        f"Follow the schema exactly."
     )
 
 
@@ -317,12 +329,15 @@ def build_generation_prompt(
     attempt_no: int = 1,
     previous_questions: list[str] | None = None,
     retry_note: str | None = None,
+    target_items: int | None = None,
 ) -> str:
     description = _strip_html(job.get("description") or "")[:MAX_JOB_DESCRIPTION]
     locations = ", ".join(_json_list(job.get("locations_json"))) or "Unspecified"
     technologies = ", ".join(_json_list(job.get("technologies_json"))) or "Unspecified"
     style, style_brief, angle = _variation(attempt_no)
     correction = f"\nCORRECTION\n{retry_note}\n" if retry_note else ""
+    if target_items is None:
+        target_items = _target_items(attempt_no)
 
     return f"""JOB
 Title: {job.get("title") or "Unspecified"}
@@ -349,11 +364,11 @@ THIS ATTEMPT
 WHAT TO BUILD
 - Pick {MIN_SECTIONS}-{MAX_SECTIONS} sections that reflect a real interview loop for this
   job. Do not force a fixed template: names, order and emphasis should change with the role.
-- Choose how many questions this attempt needs. Use anything from {MIN_TOTAL_ITEMS} to
-  {MAX_PROMPT_ITEMS} in total; pick the number that best fits this job, seniority and the
-  sections you chose. Do not default to the minimum, and do not pad to the maximum.
-  Consecutive attempts should not settle on the same count.
-- Spread those questions over the sections sensibly: most sections get
+- This attempt must contain exactly {target_items} questions in total. That number is
+  deliberately different from other attempts, so do not fall back to {MIN_TOTAL_ITEMS}
+  because it is the easiest safe answer. Count every item across every section before
+  returning.
+- Spread those {target_items} questions over the sections sensibly: most sections get
   {MIN_ITEMS_PER_SECTION}-{MAX_ITEMS_PER_SECTION} questions.
 - Vary the mix: behavioural, technical, role-specific, coding/SQL, system design,
   debugging and scenario questions as the role justifies. Include at least one written
@@ -473,6 +488,7 @@ def _generate_valid_assessment(
     previous_questions: list[str] | None = None,
 ) -> Assessment:
     last_error: Exception | None = None
+    target_items = _target_items(attempt_no)
 
     for attempt in range(2):
         prompt = build_generation_prompt(
@@ -480,7 +496,8 @@ def _generate_valid_assessment(
             profile,
             attempt_no=attempt_no,
             previous_questions=previous_questions,
-            retry_note=_retry_note(last_error) if last_error else None,
+            retry_note=_retry_note(last_error, target_items) if last_error else None,
+            target_items=target_items,
         )
         try:
             payload = generate_json(
@@ -491,6 +508,11 @@ def _generate_valid_assessment(
                 temperature=settings.INTERVIEW_TEMPERATURE,
             )
             assessment = Assessment.model_validate(normalize_payload(payload))
+            count = sum(len(section.items) for section in assessment.sections)
+            if abs(count - target_items) > 1:
+                raise GenerationError(
+                    f"expected {target_items} questions, got {count}"
+                )
             assessment.title = _assessment_title(job)
             return assessment
         except (ValidationError, GenerationError, json.JSONDecodeError) as exc:
