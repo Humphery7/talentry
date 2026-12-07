@@ -32,22 +32,43 @@ MAX_CV_TEXT = 8_000
 
 MIN_SECTIONS = 3
 MIN_ITEMS_PER_SECTION = 2
-MIN_TOTAL_ITEMS = 6
 MAX_PREVIOUS_QUESTIONS = 24
 
-# A range ("6 to 18") is not enough: the model consistently picked the smallest
-# legal number, so every attempt came back with 6 questions. Asking for one exact
-# count per attempt gives each run a different shape while staying inside the
-# schema limits. The sequence is rotated by attempt number, so consecutive runs
-# never ask for the same count.
-TARGET_ITEM_COUNTS: tuple[int, ...] = (9, 13, 8, 16, 11, 6, 14, 10, 17, 12, 15, 7)
+# A bare range ("6 to 18") made the model pick the smallest legal number every
+# time. These are still ranges, not fixed counts: the model chooses the exact
+# number from the band that fits the role's level. A first job posting with no
+# seniority sits in the default band, which is deliberately a professional
+# loop rather than a 6-question screen.
+_LEVEL_ITEM_RANGES: dict[str, tuple[int, int]] = {
+    "intern": (6, 9),
+    "entry": (6, 9),
+    "junior": (6, 9),
+    "mid": (8, 12),
+    "senior": (10, 15),
+    "staff": (12, 18),
+    "principal": (12, 18),
+    "lead": (11, 17),
+    "director": (10, 16),
+    "executive": (10, 16),
+}
+_DEFAULT_ITEM_RANGE = (8, 13)
+# Titles often carry the level even when the crawler could not fill `seniority`.
+_TITLE_LEVEL_PATTERNS: tuple[tuple[str, str], ...] = (
+    (r"\bdirector\b|\bvp\b|\bvice president\b|\bchief\b|\bcto\b", "executive"),
+    (r"\bintern\b", "intern"),
+    (r"\bprincipal\b", "principal"),
+    (r"\bstaff\b", "staff"),
+    (r"\bsenior\b|\bsr\.?\b", "senior"),
+    (r"\blead\b|\bhead of\b", "lead"),
+    (r"\bjunior\b|\bgraduate\b|\bentry[- ]level\b|\bassociate\b", "entry"),
+)
 
 SYSTEM_INSTRUCTION = """You design realistic, job-specific interview preparation assessments for one candidate.
 Use only the job and candidate profile provided. Never invent candidate experience.
 Each attempt should read like a different interviewer prepared it: vary the angle, the
-section mix, the difficulty and the wording. Choose the sections and number of questions
-that actually fit this job and seniority: between 6 and 18 questions in total, never fewer
-than 6, and vary the count between attempts. Return JSON that matches the requested schema."""
+section mix, the difficulty and the wording. Choose the sections and the number of
+questions that this role's real interview loop would contain, with depth appropriate to
+the seniority and scope of the job. Return JSON that matches the requested schema."""
 
 # A different interviewer voice each attempt. The attempt number rotates the
 # voice so consecutive runs do not sound like the same template.
@@ -295,9 +316,22 @@ def _variation(attempt_no: int) -> tuple[str, str, str]:
     return style, brief, angle
 
 
-def _target_items(attempt_no: int) -> int:
-    """The exact number of questions this attempt should contain."""
-    return TARGET_ITEM_COUNTS[(max(attempt_no, 1) - 1) % len(TARGET_ITEM_COUNTS)]
+def _level_for_job(job: dict[str, Any]) -> str | None:
+    seniority = str(job.get("seniority") or "").strip().lower()
+    if seniority in _LEVEL_ITEM_RANGES:
+        return seniority
+    title = str(job.get("title") or "").lower()
+    for pattern, level in _TITLE_LEVEL_PATTERNS:
+        if re.search(pattern, title):
+            return level
+    return None
+
+
+def _item_range(job: dict[str, Any]) -> tuple[int, int, str]:
+    """The realistic question-count band and level label for this job."""
+    level = _level_for_job(job)
+    low, high = _LEVEL_ITEM_RANGES.get(level, _DEFAULT_ITEM_RANGE)
+    return low, high, level or "professional"
 
 
 def _previous_questions_block(questions: list[str] | None) -> str:
@@ -311,13 +345,14 @@ QUESTIONS ALREADY USED IN EARLIER ATTEMPTS
 Do not repeat these or lightly reword them. Take a clearly different direction."""
 
 
-def _retry_note(error: Exception, target_items: int) -> str:
+def _retry_note(error: Exception, low_items: int, high_items: int) -> str:
     detail = " ".join(str(error).split())[:400]
     return (
         f"The previous response was rejected: {detail}\n"
-        f"This attempt must contain exactly {target_items} questions in total, "
-        f"spread over {MIN_SECTIONS}-{MAX_SECTIONS} sections with "
-        f"{MIN_ITEMS_PER_SECTION}-{MAX_ITEMS_PER_SECTION} items each. "
+        f"This role's realistic interview loop contains {low_items}-{high_items} "
+        f"questions in total. Choose the exact number that best fits the job (not "
+        f"blindly the lower bound), spread over {MIN_SECTIONS}-{MAX_SECTIONS} sections "
+        f"with {MIN_ITEMS_PER_SECTION}-{MAX_ITEMS_PER_SECTION} items each. "
         f"Follow the schema exactly."
     )
 
@@ -329,15 +364,16 @@ def build_generation_prompt(
     attempt_no: int = 1,
     previous_questions: list[str] | None = None,
     retry_note: str | None = None,
-    target_items: int | None = None,
+    item_range: tuple[int, int] | None = None,
 ) -> str:
     description = _strip_html(job.get("description") or "")[:MAX_JOB_DESCRIPTION]
     locations = ", ".join(_json_list(job.get("locations_json"))) or "Unspecified"
     technologies = ", ".join(_json_list(job.get("technologies_json"))) or "Unspecified"
     style, style_brief, angle = _variation(attempt_no)
     correction = f"\nCORRECTION\n{retry_note}\n" if retry_note else ""
-    if target_items is None:
-        target_items = _target_items(attempt_no)
+    low_items, high_items, level = _item_range(job)
+    if item_range is not None:
+        low_items, high_items = item_range
 
     return f"""JOB
 Title: {job.get("title") or "Unspecified"}
@@ -358,17 +394,22 @@ THIS ATTEMPT
 - Attempt {attempt_no}. Treat it as a fresh interview, not a re-run of an old template.
 - The interviewer is a {style} who {style_brief}.
 - Spend this set on {angle}.
-- If this candidate has seen earlier attempts, make this one obviously different.
+- If this candidate has seen earlier attempts, make this one obviously different. An
+  earlier attempt's question count does not dictate this one: choose the length that fits
+  this role, not the previous run.
 {_previous_questions_block(previous_questions)}
 
 WHAT TO BUILD
+- First decide how many questions a realistic interview loop for this {level} role
+  would contain. Base it on the job title, seniority, description and company: a narrow
+  screen is shorter, a broad senior loop goes deeper. A realistic range for this role is
+  about {low_items}-{high_items} questions. Choose the exact number yourself from that
+  range instead of reflexively taking the lower bound.
+- In `summary`, state the chosen question count and why it fits this role, e.g.
+  "A 12-question loop covering coding, system design and ownership for a senior engineer."
 - Pick {MIN_SECTIONS}-{MAX_SECTIONS} sections that reflect a real interview loop for this
   job. Do not force a fixed template: names, order and emphasis should change with the role.
-- This attempt must contain exactly {target_items} questions in total. That number is
-  deliberately different from other attempts, so do not fall back to {MIN_TOTAL_ITEMS}
-  because it is the easiest safe answer. Count every item across every section before
-  returning.
-- Spread those {target_items} questions over the sections sensibly: most sections get
+- Spread those questions over the sections sensibly: most sections get
   {MIN_ITEMS_PER_SECTION}-{MAX_ITEMS_PER_SECTION} questions.
 - Vary the mix: behavioural, technical, role-specific, coding/SQL, system design,
   debugging and scenario questions as the role justifies. Include at least one written
@@ -488,7 +529,7 @@ def _generate_valid_assessment(
     previous_questions: list[str] | None = None,
 ) -> Assessment:
     last_error: Exception | None = None
-    target_items = _target_items(attempt_no)
+    low_items, high_items, _level = _item_range(job)
 
     for attempt in range(2):
         prompt = build_generation_prompt(
@@ -496,8 +537,10 @@ def _generate_valid_assessment(
             profile,
             attempt_no=attempt_no,
             previous_questions=previous_questions,
-            retry_note=_retry_note(last_error, target_items) if last_error else None,
-            target_items=target_items,
+            retry_note=(
+                _retry_note(last_error, low_items, high_items) if last_error else None
+            ),
+            item_range=(low_items, high_items),
         )
         try:
             payload = generate_json(
@@ -509,9 +552,9 @@ def _generate_valid_assessment(
             )
             assessment = Assessment.model_validate(normalize_payload(payload))
             count = sum(len(section.items) for section in assessment.sections)
-            if abs(count - target_items) > 1:
+            if not low_items <= count <= high_items:
                 raise GenerationError(
-                    f"expected {target_items} questions, got {count}"
+                    f"expected {low_items}-{high_items} questions, got {count}"
                 )
             assessment.title = _assessment_title(job)
             return assessment

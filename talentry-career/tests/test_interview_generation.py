@@ -11,6 +11,7 @@ from services.interview_generation import (
     GenerationError,
     JobNotFound,
     _generate_valid_assessment,
+    _item_range,
     build_generation_prompt,
     generate_assessment,
     normalize_payload,
@@ -85,16 +86,36 @@ def test_prompt_varies_by_attempt_and_carries_previous_questions() -> None:
     assert "Tell me about a time you disagreed." in prompt
 
 
-def test_prompt_requests_a_different_exact_count_per_attempt() -> None:
+def test_prompt_lets_the_model_choose_within_a_realistic_range() -> None:
     job = {"title": "Backend", "description": "Build APIs"}
     first = build_generation_prompt(job, None, attempt_no=1)
     second = build_generation_prompt(job, None, attempt_no=2)
 
-    assert "exactly 9 questions" in first
-    assert "exactly 13 questions" in second
-    # A range is what let the model settle on the minimum every time.
-    assert "anything from 6 to" not in first
-    assert "Do not default to the minimum" not in first
+    assert "about 8-13 questions" in first
+    assert "Choose the exact number yourself" in first
+    assert "about 8-13 questions" in second
+    # No fixed per-attempt count; the model decides inside the band.
+    assert "exactly 9 questions" not in first
+    assert "exactly 13 questions" not in second
+
+
+def test_item_range_follows_the_level_in_the_job() -> None:
+    assert _item_range({"seniority": "senior", "title": "Engineer"}) == (
+        10,
+        15,
+        "senior",
+    )
+    assert _item_range({"title": "Senior Backend Engineer"}) == (
+        10,
+        15,
+        "senior",
+    )
+    assert _item_range({"title": "Engineering Intern"}) == (6, 9, "intern")
+    assert _item_range({"title": "Machine Learning Engineer"}) == (
+        8,
+        13,
+        "professional",
+    )
 
 
 def test_generation_schema_does_not_ask_for_a_title() -> None:
@@ -107,9 +128,10 @@ def test_title_is_built_from_the_job(monkeypatch) -> None:
         "services.interview_generation.generate_json",
         lambda **kwargs: fixed_payload(),
     )
-    # The shared fixture has six questions, so pin this unit test's target.
+    # The shared fixture has six questions; pin a range that accepts it.
     monkeypatch.setattr(
-        "services.interview_generation._target_items", lambda attempt_no: 6
+        "services.interview_generation._item_range",
+        lambda job: (6, 18, "professional"),
     )
 
     assessment = _generate_valid_assessment(
@@ -128,7 +150,8 @@ def test_generation_retries_once_then_succeeds(monkeypatch) -> None:
 
     monkeypatch.setattr("services.interview_generation.generate_json", fake)
     monkeypatch.setattr(
-        "services.interview_generation._target_items", lambda attempt_no: 6
+        "services.interview_generation._item_range",
+        lambda job: (6, 18, "professional"),
     )
 
     assessment = _generate_valid_assessment({"title": "Backend"}, None)
@@ -147,7 +170,9 @@ def test_generation_stops_after_two_invalid_responses(monkeypatch) -> None:
         _generate_valid_assessment({"title": "Backend"}, None)
 
 
-def test_generation_retries_when_the_question_count_is_too_far_off(monkeypatch) -> None:
+def test_generation_retries_when_the_question_count_is_outside_the_range(
+    monkeypatch,
+) -> None:
     prompts: list[str] = []
 
     def fake(**kwargs):
@@ -160,8 +185,8 @@ def test_generation_retries_when_the_question_count_is_too_far_off(monkeypatch) 
         _generate_valid_assessment({"title": "Backend"}, None)
 
     assert len(prompts) == 2
-    assert "exactly 9 questions" in prompts[0]
-    assert "expected 9 questions, got 6" in prompts[1]
+    assert "about 8-13 questions" in prompts[0]
+    assert "expected 8-13 questions, got 6" in prompts[1]
 
 
 def test_generate_reuses_the_latest_attempt_by_default(monkeypatch) -> None:
