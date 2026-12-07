@@ -9,6 +9,8 @@ def assessment_payload() -> dict[str, Any]:
         "title": "Backend Engineer Interview Prep",
         "role_family": "software-engineering",
         "summary": "A balanced prep set for a backend role.",
+        "question_count": 6,
+        "loop_rationale": "A compact six-question loop for a backend role.",
         "estimated_minutes": 45,
         "sections": [
             {

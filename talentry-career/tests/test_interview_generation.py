@@ -123,6 +123,31 @@ def test_generation_schema_does_not_ask_for_a_title() -> None:
     assert "title" not in GENERATION_SCHEMA["required"]
 
 
+def test_generation_schema_asks_for_the_chosen_count() -> None:
+    assert GENERATION_SCHEMA["properties"]["question_count"] == {"type": "integer"}
+    assert "question_count" in GENERATION_SCHEMA["required"]
+    assert "loop_rationale" in GENERATION_SCHEMA["required"]
+
+
+def test_normalize_removes_fields_that_do_not_fit_the_item_type() -> None:
+    payload = fixed_payload()
+    item = payload["sections"][0]["items"][0]  # text_response
+    item["resource"] = {
+        "provider": "leetcode",
+        "title": "Two Sum",
+        "url": "https://leetcode.com/problems/two-sum/",
+    }
+    item["options"] = [{"id": "a", "text": "stray"}]
+    item["evaluation"]["method"] = "activity"
+
+    normalized = normalize_payload(payload)
+    cleaned = normalized["sections"][0]["items"][0]
+
+    assert "resource" not in cleaned
+    assert cleaned["options"] == []
+    assert cleaned["evaluation"]["method"] == "llm_rubric"
+
+
 def test_title_is_built_from_the_job(monkeypatch) -> None:
     monkeypatch.setattr(
         "services.interview_generation.generate_json",
@@ -186,7 +211,29 @@ def test_generation_retries_when_the_question_count_is_outside_the_range(
 
     assert len(prompts) == 2
     assert "about 8-13 questions" in prompts[0]
-    assert "expected 8-13 questions, got 6" in prompts[1]
+    assert "question_count 6 is outside 8-13" in prompts[1]
+
+
+def test_generation_retries_when_the_declared_count_does_not_match(monkeypatch) -> None:
+    prompts: list[str] = []
+
+    def fake(**kwargs):
+        prompts.append(kwargs["input"])
+        payload = fixed_payload()
+        payload["question_count"] = 9  # sections still hold six items
+        return payload
+
+    monkeypatch.setattr("services.interview_generation.generate_json", fake)
+    monkeypatch.setattr(
+        "services.interview_generation._item_range",
+        lambda job: (6, 18, "professional"),
+    )
+
+    with pytest.raises(GenerationError):
+        _generate_valid_assessment({"title": "Backend"}, None)
+
+    assert len(prompts) == 2
+    assert "question_count said 9, sections contain 6" in prompts[1]
 
 
 def test_generate_reuses_the_latest_attempt_by_default(monkeypatch) -> None:

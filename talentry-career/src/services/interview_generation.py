@@ -96,6 +96,8 @@ GENERATION_SCHEMA: dict[str, Any] = {
     "properties": {
         "role_family": {"type": "string"},
         "summary": {"type": "string"},
+        "question_count": {"type": "integer"},
+        "loop_rationale": {"type": "string"},
         "estimated_minutes": {"type": "integer"},
         "sections": {
             "type": "array",
@@ -236,6 +238,8 @@ GENERATION_SCHEMA: dict[str, Any] = {
     "required": [
         "role_family",
         "summary",
+        "question_count",
+        "loop_rationale",
         "estimated_minutes",
         "sections",
     ],
@@ -349,10 +353,11 @@ def _retry_note(error: Exception, low_items: int, high_items: int) -> str:
     detail = " ".join(str(error).split())[:400]
     return (
         f"The previous response was rejected: {detail}\n"
-        f"This role's realistic interview loop contains {low_items}-{high_items} "
-        f"questions in total. Choose the exact number that best fits the job (not "
-        f"blindly the lower bound), spread over {MIN_SECTIONS}-{MAX_SECTIONS} sections "
-        f"with {MIN_ITEMS_PER_SECTION}-{MAX_ITEMS_PER_SECTION} items each. "
+        f"Choose a realistic total for this role between {low_items} and {high_items} "
+        f"questions (not blindly the lower bound), put it in `question_count`, and make "
+        f"the sections contain exactly that many items. Spread them over "
+        f"{MIN_SECTIONS}-{MAX_SECTIONS} sections with "
+        f"{MIN_ITEMS_PER_SECTION}-{MAX_ITEMS_PER_SECTION} items each. "
         f"Follow the schema exactly."
     )
 
@@ -404,9 +409,11 @@ WHAT TO BUILD
   would contain. Base it on the job title, seniority, description and company: a narrow
   screen is shorter, a broad senior loop goes deeper. A realistic range for this role is
   about {low_items}-{high_items} questions. Choose the exact number yourself from that
-  range instead of reflexively taking the lower bound.
-- In `summary`, state the chosen question count and why it fits this role, e.g.
-  "A 12-question loop covering coding, system design and ownership for a senior engineer."
+  range instead of reflexively taking the lower bound, and put it in `question_count`.
+- Use `loop_rationale` to explain that choice in one or two sentences, and mention the
+  count and why it fits this role in `summary`.
+- `sections` must contain exactly `question_count` items in total. Count every item
+  across every section before returning; do not return a different total.
 - Pick {MIN_SECTIONS}-{MAX_SECTIONS} sections that reflect a real interview loop for this
   job. Do not force a fixed template: names, order and emphasis should change with the role.
 - Spread those questions over the sections sensibly: most sections get
@@ -497,8 +504,19 @@ def normalize_payload(payload: Any) -> dict[str, Any]:
                 if isinstance(item.get(key), str):
                     item[key] = item[key].lower()
 
-            if item.get("options") is None:
+            item_type = item.get("type")
+            if item_type == "multiple_choice":
+                if not isinstance(item.get("options"), list):
+                    item["options"] = []
+            else:
+                # Only multiple_choice items may carry options. Written and
+                # practice items reject them, so drop a stray model field
+                # instead of failing an otherwise usable question.
                 item["options"] = []
+            if item_type != "external_practice":
+                # Likewise, only external_practice may carry a resource.
+                item.pop("resource", None)
+
             for option_index, option in enumerate(item["options"], start=1):
                 if isinstance(option, dict) and not option.get("id"):
                     option["id"] = chr(96 + option_index)
@@ -512,8 +530,10 @@ def normalize_payload(payload: Any) -> dict[str, Any]:
 
             evaluation = item.get("evaluation")
             if isinstance(evaluation, dict):
-                if isinstance(evaluation.get("method"), str):
-                    evaluation["method"] = evaluation["method"].lower()
+                evaluation["method"] = {
+                    "multiple_choice": "objective",
+                    "external_practice": "activity",
+                }.get(item_type, "llm_rubric")
                 if evaluation.get("rubric") is None:
                     evaluation["rubric"] = []
 
@@ -550,11 +570,19 @@ def _generate_valid_assessment(
                 schema=GENERATION_SCHEMA,
                 temperature=settings.INTERVIEW_TEMPERATURE,
             )
-            assessment = Assessment.model_validate(normalize_payload(payload))
-            count = sum(len(section.items) for section in assessment.sections)
-            if not low_items <= count <= high_items:
+            normalized = normalize_payload(payload)
+            declared = normalized.get("question_count")
+            if not isinstance(declared, int) or isinstance(declared, bool):
+                raise GenerationError("question_count must be an integer")
+            if not low_items <= declared <= high_items:
                 raise GenerationError(
-                    f"expected {low_items}-{high_items} questions, got {count}"
+                    f"question_count {declared} is outside {low_items}-{high_items}"
+                )
+            assessment = Assessment.model_validate(normalized)
+            count = sum(len(section.items) for section in assessment.sections)
+            if count != declared:
+                raise GenerationError(
+                    f"question_count said {declared}, sections contain {count}"
                 )
             assessment.title = _assessment_title(job)
             return assessment
