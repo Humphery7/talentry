@@ -68,6 +68,7 @@ describe('auth validation', () => {
 describe('protected routes', () => {
   it.each([
     ['GET', '/auth/profile'],
+    ['POST', '/auth/refresh'],
     ['GET', '/applications'],
     ['POST', '/applications'],
     ['POST', '/agent-applications'],
@@ -76,15 +77,17 @@ describe('protected routes', () => {
     ['GET', '/interview/attempts'],
     ['POST', '/interview/attempts'],
     ['GET', '/interview/attempts/123e4567-e89b-42d3-a456-426614174000'],
-    ['GET', '/interview/attempts/123e4567-e89b-42d3-a456-426614174000/feedback'],
+    [
+      'GET',
+      '/interview/attempts/123e4567-e89b-42d3-a456-426614174000/feedback',
+    ],
     [
       'PUT',
       '/interview/attempts/123e4567-e89b-42d3-a456-426614174000/responses/i1',
     ],
   ] as const)('%s %s requires a token', async (method, path) => {
-    const res = await request(app)[
-      method.toLowerCase() as 'get' | 'post' | 'put'
-    ](path);
+    const res =
+      await request(app)[method.toLowerCase() as 'get' | 'post' | 'put'](path);
     expect(res.status).toBe(401);
     expect(res.body).toEqual({
       message: 'Missing bearer token.',
@@ -139,9 +142,7 @@ describe('protected routes', () => {
       .set(bearer)
       .send({ jobIds: [] });
     expect(empty.status).toBe(400);
-    expect(empty.body.message).toEqual([
-      'jobIds must contain at least 1 item',
-    ]);
+    expect(empty.body.message).toEqual(['jobIds must contain at least 1 item']);
 
     const invalid = await request(app)
       .post('/agent-applications')

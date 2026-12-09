@@ -11,7 +11,7 @@ export interface PublicUser {
 }
 
 /** Creates the login token the frontend stores and sends back as `Bearer <token>`. */
-function signToken(user: PublicUser) {
+export function issueToken(user: PublicUser) {
   return jwt.sign({ sub: user.id, email: user.email }, env.jwtSecret, {
     expiresIn: '7d',
   });
@@ -31,7 +31,7 @@ export async function signup(name: string, email: string, password: string) {
     [name.trim(), normalized, passwordHash],
   );
   const user = rows[0] as PublicUser;
-  return { user, accessToken: signToken(user) };
+  return { user, accessToken: issueToken(user) };
 }
 
 export async function login(email: string, password: string) {
@@ -50,7 +50,7 @@ export async function login(email: string, password: string) {
     throw new HttpError(401, 'Invalid email or password.');
   }
   const user: PublicUser = { id: row.id, name: row.name, email: row.email };
-  return { user, accessToken: signToken(user) };
+  return { user, accessToken: issueToken(user) };
 }
 
 export interface GoogleProfile {
@@ -75,9 +75,8 @@ export async function loginWithGoogle(profile: GoogleProfile) {
   );
   if (existing.rowCount) {
     const user = existing.rows[0] as PublicUser;
-    return { user, accessToken: signToken(user) };
+    return { user, accessToken: issueToken(user) };
   }
-
 
   const name = profile.name?.trim() || email.split('@')[0];
   const { rows } = await pool.query(
@@ -85,7 +84,7 @@ export async function loginWithGoogle(profile: GoogleProfile) {
     [name, email],
   );
   const user = rows[0] as PublicUser;
-  return { user, accessToken: signToken(user) };
+  return { user, accessToken: issueToken(user) };
 }
 
 export async function getProfile(userId: string): Promise<PublicUser> {

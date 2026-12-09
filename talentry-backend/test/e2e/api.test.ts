@@ -57,6 +57,22 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)('API (real database)', () => {
     expect(res.body).toMatchObject({ email, name: 'E2E User' });
   });
 
+  it('exchanges a valid token for a fresh one', async () => {
+    const res = await request(app)
+      .post('/auth/refresh')
+      .set('Authorization', `Bearer ${token}`);
+    expect(res.status).toBe(200);
+    expect(res.body.user).toMatchObject({ email, name: 'E2E User' });
+    expect(typeof res.body.accessToken).toBe('string');
+    expect(res.body.accessToken).not.toBe(token);
+
+    const refreshed = await request(app)
+      .get('/auth/profile')
+      .set('Authorization', `Bearer ${res.body.accessToken}`);
+    expect(refreshed.status).toBe(200);
+    expect(refreshed.body.email).toBe(email);
+  });
+
   it('lists jobs with paging metadata and fetches one', async () => {
     const res = await request(app).get('/jobs?limit=2');
     expect(res.status).toBe(200);

@@ -23,6 +23,17 @@ authRoutes.get('/profile', requireAuth, async (req: Request, res: Response) => {
   res.json(await authService.getProfile(req.user!.id));
 });
 
+// Sliding session: a still-valid token can be exchanged for a fresh one so
+// people who use the app regularly are not logged out mid-task after 7 days.
+authRoutes.post(
+  '/refresh',
+  requireAuth,
+  async (req: Request, res: Response) => {
+    const user = await authService.getProfile(req.user!.id);
+    res.json({ user, accessToken: authService.issueToken(user) });
+  },
+);
+
 // The exact URL Google sends the browser back to. It must be listed in the
 // Google Cloud console, and must be the same value we send in both requests.
 function callbackUrl(req: Request) {
@@ -30,6 +41,15 @@ function callbackUrl(req: Request) {
     oidc_env.redirect_url ??
     `${req.protocol}://${req.get('host')}/auth/google/callback`
   );
+}
+
+// Only same-site paths may be used as a post-login destination.
+function safeNext(value: unknown) {
+  return typeof value === 'string' &&
+    value.startsWith('/') &&
+    !value.startsWith('//')
+    ? value
+    : '/jobs';
 }
 
 // Step 1: send the browser to Google.
@@ -42,7 +62,12 @@ authRoutes.get('/google/login', async (req: Request, res: Response) => {
   const nonce = client.randomNonce();
 
   // Remember the one-time values so the callback can prove the response is ours.
-  req.session.oidc = { codeVerifier, state, nonce };
+  req.session.oidc = {
+    codeVerifier,
+    state,
+    nonce,
+    next: safeNext(req.query.next),
+  };
 
   const url = client.buildAuthorizationUrl(config, {
     redirect_uri: callbackUrl(req),
@@ -82,13 +107,19 @@ authRoutes.get('/google/callback', async (req: Request, res: Response) => {
     // browser our normal JWT. It travels in the URL hash, which is not sent to
     // any server. The frontend callback exchanges it for an httpOnly cookie.
     const params = new URLSearchParams({ token: accessToken });
+    const next = safeNext(saved.next);
     req.session.destroy(() =>
-      res.redirect(`${oidc_env.frontend_url}/auth/callback#${params}`),
+      res.redirect(
+        `${oidc_env.frontend_url}/auth/callback?next=${encodeURIComponent(next)}#${params}`,
+      ),
     );
   } catch (err) {
     console.error('Google login failed:', err);
+    const next = safeNext(saved.next);
     req.session.destroy(() =>
-      res.redirect(`${oidc_env.frontend_url}/?auth=login#error=google`),
+      res.redirect(
+        `${oidc_env.frontend_url}/?auth=login&next=${encodeURIComponent(next)}#error=google`,
+      ),
     );
   }
 });

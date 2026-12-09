@@ -1,7 +1,7 @@
 // One JSON request helper for every browser → Next proxy call. The status is
 // kept on the error so a feature can tell "add your API key" (428) apart from
 // a normal failure and show the right prompt.
-import { authHeaders } from './auth'
+import { authHeaders, clearSession, loadSession } from './auth'
 
 export class ApiError extends Error {
   constructor(
@@ -38,6 +38,17 @@ export async function request<T>(
     cache: 'no-store',
   })
   const data: unknown = await r.json().catch(() => null)
-  if (!r.ok) throw new ApiError(errorMessages(data, r.status), r.status)
+  if (!r.ok) {
+    // The stored token is no longer accepted (usually simply past its 7 days).
+    // Drop it and send the person through login instead of leaving them on a
+    // page where every action says "Invalid or expired token".
+    if (r.status === 401 && typeof window !== 'undefined' && loadSession()) {
+      clearSession()
+      const here = window.location.pathname + window.location.search
+      const next = here.startsWith('/?auth') ? '/jobs' : here
+      window.location.replace(`/?auth=login&next=${encodeURIComponent(next)}`)
+    }
+    throw new ApiError(errorMessages(data, r.status), r.status)
+  }
   return data as T
 }
