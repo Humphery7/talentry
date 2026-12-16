@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
+import time
 from typing import Any
 
 import psycopg
@@ -24,6 +25,14 @@ from .agent import (
 )
 
 log = logging.getLogger("talentry.agent")
+
+# How long to wait before retrying the database while it is unreachable. Short
+# first, so a one-second blip is invisible; doubling up to a minute so a long
+# outage does not turn into a connection flood.
+DB_RETRY_INITIAL_SECONDS = 5.0
+DB_RETRY_MAX_SECONDS = 60.0
+# A long outage still deserves a reminder in the journal, just not one per retry.
+DB_OUTAGE_REPORT_SECONDS = 600.0
 
 # Plain-language reasons a run can stop. The technical text stays in the logs
 # and in the Activity list; the user gets one sentence they can act on.
@@ -85,11 +94,25 @@ def explain(exc: Exception) -> str:
     return "Something went wrong while Talentry was filling in the form."
 
 
+def one_line(exc: Exception) -> str:
+    """A single capped line, so one database outage is one journal line.
+
+    psycopg prints every resolved address of a multi-host Neon endpoint, which
+    is 40+ lines per attempt. The first line already names the cause.
+    """
+    text = str(exc).strip()
+    first = text.splitlines()[0].strip() if text else exc.__class__.__name__
+    return first[:200]
+
+
 class Worker:
     def __init__(self) -> None:
         self.stop = asyncio.Event()
 
     async def run(self) -> None:
+        retry_delay = DB_RETRY_INITIAL_SECONDS
+        outage_reported = False
+        last_outage_report = 0.0
         while not self.stop.is_set():
             conn: psycopg.Connection | None = None
             try:
@@ -97,6 +120,10 @@ class Worker:
                     get_database_url(), autocommit=True
                 )
                 ensure_schema(conn)
+                if outage_reported:
+                    log.warning("Database is reachable again; resuming.")
+                    outage_reported = False
+                retry_delay = DB_RETRY_INITIAL_SECONDS
                 while not self.stop.is_set():
                     store.recover_stale(
                         conn,
@@ -108,9 +135,28 @@ class Worker:
                         await self.sleep(settings.AGENT_POLL_SECONDS)
                         continue
                     await self.process(conn, application)
-            except psycopg.Error:
-                log.exception("Database connection failed; retrying.")
-                await self.sleep(5)
+            except psycopg.Error as exc:
+                now = time.monotonic()
+                if not outage_reported:
+                    # First failure: keep the traceback, it is the only clue.
+                    log.error(
+                        "Database unavailable (%s); retrying with backoff.",
+                        one_line(exc),
+                        exc_info=True,
+                    )
+                    outage_reported = True
+                    last_outage_report = now
+                elif now - last_outage_report >= DB_OUTAGE_REPORT_SECONDS:
+                    log.error(
+                        "Database still unavailable after %.0f min: %s",
+                        (now - last_outage_report) / 60,
+                        one_line(exc),
+                    )
+                    last_outage_report = now
+                else:
+                    log.debug("Database still unavailable: %s", one_line(exc))
+                await self.sleep(retry_delay)
+                retry_delay = min(retry_delay * 2, DB_RETRY_MAX_SECONDS)
             finally:
                 if conn is not None:
                     conn.close()

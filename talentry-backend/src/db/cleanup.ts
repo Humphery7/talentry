@@ -4,6 +4,7 @@
 // is already old and no longer useful, and it never removes a job someone can
 // still apply to. Jobs that users applied to are kept forever (only their heavy
 // description/embedding payloads are cleared).
+import { describeDatabaseError, isDatabaseUnavailable } from './errors.js';
 import { pool } from './pool.js';
 
 // One day, not zero: closing is inferred from a job missing on one crawl, and
@@ -550,7 +551,13 @@ async function step(
 /** Run once shortly after boot, then once a day. */
 export function startCleanupSchedule(): void {
   const run = () => {
-    void runCleanup().catch((err) => console.error('DB cleanup failed:', err));
+    void runCleanup().catch((err) => {
+      if (isDatabaseUnavailable(err)) {
+        console.error(`DB cleanup skipped: ${describeDatabaseError(err)}`);
+        return;
+      }
+      console.error('DB cleanup failed:', err);
+    });
   };
   setTimeout(run, FIRST_RUN_MS).unref();
   setInterval(run, RUN_EVERY_MS).unref();

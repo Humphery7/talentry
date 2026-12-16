@@ -942,6 +942,23 @@ what makes the new code live.
 | `413 Request Entity Too Large` on upload | nginx's 1 MB default body limit | `client_max_body_size 20m;` in the `server` block (part 8). |
 | `NET::ERR_CERT_AUTHORITY_INVALID` / `ERR_CERT_COMMON_NAME_INVALID` | Certificate unknown, or issued for a different name | Check `sudo certbot certificates`; the name in the URL must match `server_name`. |
 | Certificate expired, every visitor sees a warning page | Renewal timer never ran | `sudo systemctl enable --now certbot-renew.timer`; then `sudo certbot renew --dry-run` (part 8). |
+| Every database-backed page returns `503`, journal says `[53000] ... exceeded the quota` | Neon refuses *all* connections because the plan limit is reached (compute hours, storage, or transfer). The server and the services are fine. | Open the Neon console → the project banner names the limit; upgrade the plan or wait for the monthly reset. Nothing on the box needs restarting: the API and worker reconnect by themselves. |
+
+### When the database is unreachable
+
+The API answers `503` with `{"message":"The database is temporarily unavailable..."}`
+instead of a `500` stack trace, logs one line per minute (not per request), and
+keeps retrying its migrations in the background. The worker backs off from 5 s to
+60 s and logs one line per outage plus a reminder every 10 minutes. Both recover
+without a restart once Neon accepts connections again.
+
+To confirm it is the database and not the box, run from the server:
+
+```bash
+cd ~/talentry/talentry-career
+set -a; . ./.env; set +a
+.venv/bin/python -c "import psycopg; print(psycopg.connect('$DATABASE_URL', connect_timeout=10).execute('select 1').fetchone())"
+```
 
 ---
 
