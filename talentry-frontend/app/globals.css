@@ -114,6 +114,9 @@ select.f{appearance:none;background-image:url("data:image/svg+xml,%3Csvg xmlns='
 .usermenu-item:hover{background:var(--field)}
 /* candidate profile */
 .profile-dlg{width:min(720px,calc(100vw - 24px));max-height:90vh;overflow:auto}
+.pdialog-cv{display:grid;gap:14px;padding-bottom:22px;margin-bottom:22px;border-bottom:1px solid var(--line)}
+.pdialog-cv h3{font-size:16px;font-weight:600}
+.profile-dlg .pdialog-note{margin:4px 0 0;font-size:13px;line-height:1.5}
 .pform{display:grid;gap:18px;max-width:720px}
 .prow{display:grid;grid-template-columns:1fr 1fr;gap:18px}
 .pform label{font-weight:500;margin-bottom:8px}

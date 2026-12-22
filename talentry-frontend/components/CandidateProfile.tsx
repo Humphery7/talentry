@@ -207,9 +207,11 @@ function ProfileForm({
 function CvUpload({
   profile,
   onUploaded,
+  optional = false,
 }: {
   profile: CandidateProfile | null
   onUploaded: (profile: CandidateProfile) => void
+  optional?: boolean
 }) {
   const input = useRef<HTMLInputElement>(null)
   const [busy, setBusy] = useState(false)
@@ -297,7 +299,9 @@ function CvUpload({
           <b>{profile?.cvFilename ?? 'No CV uploaded'}</b>
           <span>{profile?.cvUpdatedAt
             ? `Updated ${new Date(profile.cvUpdatedAt).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}`
-            : 'Required for auto-apply · PDF or DOCX, up to 5MB.'}</span>
+            : optional
+              ? 'Optional now — needed before auto-apply · PDF or DOCX, up to 5MB.'
+              : 'Required for auto-apply · PDF or DOCX, up to 5MB.'}</span>
         </div>
         <div className="pcv-actions">
           <button type="button" className="btn pcv-btn" disabled={busy} onClick={() => input.current?.click()}>
@@ -343,19 +347,26 @@ export function ProfilePrompt() {
   const path = usePathname()
   const { user, profile, setProfile } = useCandidateProfile()
   const dialog = useRef<HTMLDialogElement>(null)
+  const prompted = useRef(false)
   const [open, setOpen] = useState(false)
 
   useEffect(() => {
     if (!user || path === '/profile') {
+      prompted.current = false
       setOpen(false)
       return
     }
     if (profile === undefined) return
     if (profile !== null) {
-      setOpen(false)
+      // Uploading a CV creates a profile row. Keep the dialog open so the
+      // user can still finish the rest of the form in the same visit.
+      if (!prompted.current) setOpen(false)
       return
     }
-    if (!localStorage.getItem(skipKey(user.email))) setOpen(true)
+    if (!prompted.current && !localStorage.getItem(skipKey(user.email))) {
+      prompted.current = true
+      setOpen(true)
+    }
   }, [user, profile, path])
 
   useEffect(() => {
@@ -367,6 +378,7 @@ export function ProfilePrompt() {
 
   function skip() {
     if (user) localStorage.setItem(skipKey(user.email), '1')
+    prompted.current = false
     setOpen(false)
   }
 
@@ -378,12 +390,20 @@ export function ProfilePrompt() {
       onCancel={e => { e.preventDefault(); skip() }}
     >
       <h2 id="profile-title">Complete your profile</h2>
-      <p>Your CV is what Talentry needs to apply for you. A few details help us match you with the right roles, and you can add or change them later from your account menu.</p>
+      <p>Your CV is what Talentry needs to apply for you. Upload it now so you can start auto-applying sooner, and add a few details to improve your matches. Everything is optional for now — you can update it later from your profile.</p>
+      <section className="pdialog-cv" aria-labelledby="profile-cv-title">
+        <div>
+          <h3 id="profile-cv-title">Your CV</h3>
+          <p className="pdialog-note">Optional — upload it now if you have it, or add it later from your profile.</p>
+        </div>
+        <CvUpload profile={profile ?? null} onUploaded={setProfile} optional />
+      </section>
       <ProfileForm
         initial={profile}
         onSaved={saved => {
           setProfile(saved)
           if (user) localStorage.removeItem(skipKey(user.email))
+          prompted.current = false
           setOpen(false)
         }}
         onSkip={skip}
