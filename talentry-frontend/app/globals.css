@@ -465,6 +465,8 @@ body{background:linear-gradient(var(--pg1),var(--pg2)) fixed;transition:backgrou
 /* Pagination row */
 .pager {
   display: flex;
+  flex-wrap: wrap;
+  align-items: center;
   gap: 12px;
   margin-top: 24px;
 }

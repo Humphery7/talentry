@@ -120,21 +120,32 @@ export async function getJob(id: number): Promise<JobDetail | undefined> {
 export interface CompanyList {
   companies: BackendCompany[]
   total: number
+  page: number
+  pages: number
 }
 
-export async function getCompanies(search = ''): Promise<CompanyList> {
-  const params = new URLSearchParams({ limit: '100' })
+export const COMPANIES_PER_PAGE = 24
+
+export async function getCompanies(search = '', page = 1): Promise<CompanyList> {
+  const params = new URLSearchParams({
+    limit: String(COMPANIES_PER_PAGE),
+    page: String(Math.max(1, page)),
+  })
   const query = search.trim()
   if (query) params.set('search', query)
   const r = await fetch(`${API_BASE}/companies?${params}`, { cache: 'no-store' })
   if (!r.ok) throw new Error(`Backend ${r.status}`)
   const body = await r.json() as {
     data: BackendCompany[]
-    meta?: { total?: number }
+    meta?: { total?: number; page?: number; limit?: number; pages?: number }
   }
+  const total = body.meta?.total ?? body.data.length
+  const limit = body.meta?.limit ?? COMPANIES_PER_PAGE
   return {
     companies: body.data,
-    total: body.meta?.total ?? body.data.length,
+    total,
+    page: body.meta?.page ?? Math.max(1, page),
+    pages: body.meta?.pages ?? Math.max(1, Math.ceil(total / limit)),
   }
 }
 

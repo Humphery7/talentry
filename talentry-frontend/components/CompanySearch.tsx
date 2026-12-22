@@ -8,18 +8,22 @@ const DEBOUNCE_MS = 300
 /**
  * Company search.
  *
- * The list lives on the server (thousands of companies, only the first page is
- * sent), so the box updates `?q=` and lets the server component fetch the
- * matching page. Typing is debounced; Enter applies immediately.
+ * The list lives on the server (thousands of companies, one page at a time),
+ * so the box updates `?q=` and lets the server component fetch the matching
+ * page. Typing is debounced; Enter applies immediately.
  */
 export default function CompanySearch({
   initial,
   total,
   showing,
+  from,
+  to,
 }: {
   initial: string
   total: number
   showing: number
+  from: number
+  to: number
 }) {
   const router = useRouter()
   const pathname = usePathname()
@@ -64,13 +68,16 @@ export default function CompanySearch({
 
   const query = value.trim()
   const busy = pending || query !== sent.current
+  const range = from > 0 && to > 0 ? `${from.toLocaleString()}–${to.toLocaleString()}` : ''
   const message = query
     ? total === 0
       ? `No companies match “${query}”.`
       : total > showing
-        ? `Showing ${showing} of ${total.toLocaleString()} matches for “${query}”`
+        ? `Showing ${range} of ${total.toLocaleString()} matches for “${query}”`
         : `${total.toLocaleString()} ${total === 1 ? 'company' : 'companies'} matching “${query}”`
-    : `${total.toLocaleString()} companies hiring now`
+    : total > showing
+      ? `Showing ${range} of ${total.toLocaleString()} companies hiring now`
+      : `${total.toLocaleString()} companies hiring now`
 
   return (
     <div className="companysearch">
