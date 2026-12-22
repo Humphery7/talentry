@@ -4,5 +4,8 @@ node_modules/
 .env
 .env.local
 .env.*.local
+
+# Local SSH keys/config for the Oracle server — never commit these.
+oracle-ssh/
 # Never commit a real CV: it holds personal contact details.
 *.docx
