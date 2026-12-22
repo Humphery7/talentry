@@ -1,10 +1,6 @@
 name: Crawler
 
 on:
-  # Temporary: push triggers a crawl so a fresh database can be populated
-  # immediately. Remove this once the initial seed is done.
-  push:
-    branches: [main]
   schedule:
     # 00:00 UTC every day. GitHub cron is ALWAYS UTC — see the note in the PR/chat.
     - cron: "0 0 * * *"
