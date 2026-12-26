@@ -185,20 +185,14 @@ cancelled agent applications after 24 hours, and after 30 days keeps submitted
 applications as a record but removes their generated documents and filled-in
 details. Run it manually with `npm run db:cleanup`.
 
-That job also keeps the `jobs` table from creeping up on Neon's free storage
-limit. When per-row growth says bloat is worth the lock — at most once every
-six days — it rewrites the table with `VACUUM FULL`, which is the only
-operation that returns space to Neon. If the rewrite would not fit, the
-embedding index is dropped for the duration and rebuilt afterwards; career
-matching still works without it, just slower. Progress is recorded in
-`maintenance_state`.
+The cleanup job deliberately never runs `VACUUM FULL`. That rewrites the whole
+`jobs` table into a second copy, which can fill a fixed-size disk plan and put
+Postgres into read-only mode. A normal `VACUUM` is enough: Postgres reuses the
+space from deleted rows inside the existing table file.
 
-It deliberately does not dedupe by content: boards routinely publish different
-requisitions with the same title and boilerplate description, so text matching
-deletes real jobs. The crawler already upserts by URL.
-
-Set `DB_STORAGE_LIMIT_MB` (backend `.env`, default `1000`) if your Postgres
-plan is larger or smaller than 1 GB, so the headroom check stays accurate.
+It also deliberately does not dedupe by content: boards routinely publish
+different requisitions with the same title and boilerplate description, so text
+matching deletes real jobs. The crawler already upserts by URL.
 
 The API's routes are under `/auth`, `/jobs`, `/companies`, `/applications`,
 `/agent-applications`, `/notifications`, `/candidate-profile`,

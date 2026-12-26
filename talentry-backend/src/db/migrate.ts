@@ -280,16 +280,6 @@ export async function runMigrations() {
       ON notifications (user_id, created_at DESC);
   `);
 
-  // Bookkeeping for periodic maintenance. The cleanup job remembers when it
-  // last rewrote `jobs` so it only does it again once bloat has built up.
-  await pool.query(`
-    CREATE TABLE IF NOT EXISTS maintenance_state (
-      key TEXT PRIMARY KEY,
-      value TEXT NOT NULL,
-      updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
-    );
-  `);
-
   // The crawler refreshes last_seen_at for every job it sees. Leaving room on
   // each page lets Postgres reuse that space in place (HOT update) instead of
   // appending a new row version every crawl. Takes effect at the next rewrite.
