@@ -20,7 +20,7 @@ const DATABASE_UNAVAILABLE_MESSAGE =
  */
 export function errorHandler(
   err: unknown,
-  _req: Request,
+  req: Request,
   res: Response,
   _next: NextFunction,
 ) {
@@ -33,6 +33,16 @@ export function errorHandler(
 
   // Errors we threw on purpose (validation, 401, 404, ...).
   if (err instanceof HttpError) {
+    // Keep client errors visible in the journal too. Otherwise a rejected
+    // action (for example, applying without a CV) looks like a silent failure.
+    if (err.status >= 400 && err.status < 500) {
+      const details = Array.isArray(err.details)
+        ? err.details.join('; ')
+        : err.details;
+      console.warn(
+        `${req.method ?? 'REQUEST'} ${req.originalUrl ?? req.url ?? '-'} -> ${err.status}: ${details}`,
+      );
+    }
     return sendError(res, err.status, err.details);
   }
 

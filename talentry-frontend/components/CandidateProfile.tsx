@@ -390,11 +390,11 @@ export function ProfilePrompt() {
       onCancel={e => { e.preventDefault(); skip() }}
     >
       <h2 id="profile-title">Complete your profile</h2>
-      <p>Your CV is what Talentry needs to apply for you. Upload it now so you can start auto-applying sooner, and add a few details to improve your matches. Everything is optional for now — you can update it later from your profile.</p>
+      <p>Your CV is what Talentry needs to apply for you. Upload it now so you can start auto-applying sooner, and add a few details to improve your matches. The rest is optional — you can update it later from your profile.</p>
       <section className="pdialog-cv" aria-labelledby="profile-cv-title">
         <div>
           <h3 id="profile-cv-title">Your CV</h3>
-          <p className="pdialog-note">Optional — upload it now if you have it, or add it later from your profile.</p>
+          <p className="pdialog-note">Required to apply with Talentry. Upload a PDF or DOCX now, or add it later from your profile.</p>
         </div>
         <CvUpload profile={profile ?? null} onUploaded={setProfile} optional />
       </section>

@@ -101,7 +101,7 @@ def start(body: StartRequest, conn: ConnectionDep) -> StartResult:
     if missing:
         raise HTTPException(
             status_code=400,
-            detail="Before applying, add "
+            detail="Before applying with Talentry, upload "
             + _join(missing)
             + " in your profile.",
         )

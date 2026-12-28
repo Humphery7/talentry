@@ -14,6 +14,7 @@ import type { JobFacets } from '@/lib/data'
 import { invalidateAppliedJobs, useAppliedJobs } from '@/lib/useAppliedJobs'
 import { CoachFilters } from './CoachFilters'
 import { type CandidateProfile, useCandidateProfile } from './CandidateProfile'
+import CvNotice from './CvNotice'
 import KeyNotice from './KeyNotice'
 import { PageHead } from './ui'
 
@@ -129,6 +130,7 @@ export function CareerCoach({ facets }: { facets: JobFacets }) {
   const [agentBusy, setAgentBusy] = useState(false)
   const [agentError, setAgentError] = useState('')
   const [agentKeyNeeded, setAgentKeyNeeded] = useState(false)
+  const [agentCvNeeded, setAgentCvNeeded] = useState(false)
   const [agentNotice, setAgentNotice] = useState('')
 
   const email = user?.email
@@ -191,6 +193,7 @@ export function CareerCoach({ facets }: { facets: JobFacets }) {
       return next
     })
     setAgentError('')
+    setAgentCvNeeded(false)
     setAgentNotice('')
   }
 
@@ -216,10 +219,16 @@ export function CareerCoach({ facets }: { facets: JobFacets }) {
       return
     }
 
-    setAgentBusy(true)
     setAgentError('')
     setAgentKeyNeeded(false)
     setAgentNotice('')
+    if (!profile?.cvFilename) {
+      setAgentCvNeeded(true)
+      return
+    }
+
+    setAgentCvNeeded(false)
+    setAgentBusy(true)
     try {
       const result = await applyWithAgent(jobIds)
       const skipped = result.skipped ?? []
@@ -241,8 +250,16 @@ export function CareerCoach({ facets }: { facets: JobFacets }) {
         )
       }
     } catch (err) {
-      setAgentKeyNeeded(needsKey(err))
-      setAgentError(message(err))
+      const cvError =
+        err instanceof ApiError &&
+        err.status === 400 &&
+        err.messages.some(text => /\bcv\b/i.test(text))
+      if (cvError) {
+        setAgentCvNeeded(true)
+      } else {
+        setAgentKeyNeeded(needsKey(err))
+        setAgentError(message(err))
+      }
     } finally {
       setAgentBusy(false)
     }
@@ -358,6 +375,8 @@ export function CareerCoach({ facets }: { facets: JobFacets }) {
         </p>
       </section>
 
+      {!profile.cvFilename && !agentCvNeeded ? <CvNotice /> : null}
+
       <section style={{ marginBottom: 24 }}>
         <h2 style={{ fontSize: 24 }}>Jobs to consider</h2>
         <p className="m" style={{ margin: '8px 0 16px' }}>
@@ -398,6 +417,8 @@ export function CareerCoach({ facets }: { facets: JobFacets }) {
           </Link>
         </section>
       ) : null}
+
+      {agentCvNeeded ? <CvNotice /> : null}
 
       {agentError && agentKeyNeeded ? <KeyNotice message={agentError} /> : null}
 

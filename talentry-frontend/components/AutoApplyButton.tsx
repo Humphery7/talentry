@@ -5,19 +5,34 @@ import { useState } from 'react'
 import { loadSession } from '@/lib/auth'
 import { ApiError, call, type Batch } from '@/lib/applications'
 import { invalidateAppliedJobs } from '@/lib/useAppliedJobs'
+import { useCandidateProfile } from './CandidateProfile'
+import CvNotice from './CvNotice'
 import KeyNotice from './KeyNotice'
+
+function isMissingCv(error: unknown): boolean {
+  return (
+    error instanceof ApiError &&
+    error.status === 400 &&
+    error.messages.some(message => /\bcv\b/i.test(message))
+  )
+}
 
 export default function AutoApplyButton({ jobId }: { jobId: number }) {
   const router = useRouter()
+  const { profile } = useCandidateProfile()
   const [busy, setBusy] = useState(false)
   const [problems, setProblems] = useState<string[]>([])
+  const [cvMessage, setCvMessage] = useState('')
   const [note, setNote] = useState('')
   const [keyNeeded, setKeyNeeded] = useState(false)
+
+  const missingCv = profile !== undefined && !profile?.cvFilename
 
   async function go() {
     if (!loadSession()) { router.push('/?auth=login'); return }
     setBusy(true)
     setProblems([])
+    setCvMessage('')
     setNote('')
     setKeyNeeded(false)
     try {
@@ -36,17 +51,27 @@ export default function AutoApplyButton({ jobId }: { jobId: number }) {
       }
       router.push('/applications')
     } catch (error) {
-      setKeyNeeded(error instanceof ApiError && error.needsAiKey)
-      setProblems(error instanceof ApiError ? error.messages : ['Could not start. Try again.'])
+      if (isMissingCv(error)) {
+        setCvMessage((error as ApiError).messages.join(' '))
+      } else {
+        setKeyNeeded(error instanceof ApiError && error.needsAiKey)
+        setProblems(error instanceof ApiError ? error.messages : ['Could not start. Try again.'])
+      }
       setBusy(false)
     }
   }
 
   return (
     <>
-      <button className="btn" disabled={busy} onClick={() => void go()}>
-        {busy ? 'Starting…' : 'Apply with Talentry'}
-      </button>
+      {missingCv || cvMessage ? (
+        <div style={{ gridColumn: '1/-1' }}>
+          <CvNotice message={cvMessage || undefined} />
+        </div>
+      ) : (
+        <button className="btn" disabled={busy} onClick={() => void go()}>
+          {busy ? 'Starting…' : 'Apply with Talentry'}
+        </button>
+      )}
       {note && (
         <div role="status" className="m" style={{ gridColumn: '1/-1' }}>
           {note}
