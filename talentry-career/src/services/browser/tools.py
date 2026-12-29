@@ -92,6 +92,33 @@ INSPECT_JS = r"""
     const rect = el.getBoundingClientRect();
     return rect.width > 0 && rect.height > 0;
   };
+  const fieldWrapOf = (el) => {
+    // Ashby and similar boards wrap a custom combobox in a field entry with a
+    // <label for="…"> whose target input never gets that id. The field entry
+    // is still the right boundary for reading its label and required marker.
+    const wrap = el.closest(
+      'fieldset, [data-field-path], [class*="field-entry" i], ' +
+      '[class*="form-field" i], [class*="form-group" i]'
+    );
+    if (wrap) return wrap;
+    let node = el.parentElement;
+    for (let depth = 0; node && node !== document.body && depth < 4; depth += 1) {
+      const labels = Array.from(node.querySelectorAll('label')).filter(
+        (label) => !label.contains(el) && textOf(label)
+      );
+      if (labels.length === 1) return node;
+      if (labels.length > 1) return null;
+      node = node.parentElement;
+    }
+    return null;
+  };
+  const wrapLabelOf = (el) => {
+    const wrap = fieldWrapOf(el);
+    if (!wrap) return null;
+    return Array.from(wrap.querySelectorAll('label')).find(
+      (node) => !node.contains(el) && textOf(node)
+    ) || null;
+  };
   const labelOf = (el) => {
     const labels = el.labels
       ? Array.from(el.labels).map(textOf).filter(Boolean)
@@ -118,6 +145,8 @@ INSPECT_JS = r"""
       const legend = fieldset.querySelector('legend');
       if (legend) return textOf(legend);
     }
+    const wrapLabel = wrapLabelOf(el);
+    if (wrapLabel) return textOf(wrapLabel);
     return '';
   };
   const questionIn = (container, el) => {
@@ -230,6 +259,15 @@ INSPECT_JS = r"""
         el.getAttribute('role')
       ) ? textOf(el) : '';
       const label = labelOf(el) || text;
+      const wrapLabel = wrapLabelOf(el);
+      const markedRequired = Boolean(
+        wrapLabel && (
+          /(^|[^a-z])required([^a-z]|$)/i.test(
+            typeof wrapLabel.className === 'string' ? wrapLabel.className : ''
+          ) ||
+          /[*✱]\s*$/.test(textOf(wrapLabel))
+        )
+      );
       let value = null;
       let hasValue = false;
       if (tag === 'select') {
@@ -280,7 +318,8 @@ INSPECT_JS = r"""
         accept: fileInput ? (el.getAttribute('accept') || null) : null,
         required: Boolean(el.required) ||
           el.getAttribute('aria-required') === 'true' ||
-          Boolean(labelControl && labelControl.required),
+          Boolean(labelControl && labelControl.required) ||
+          markedRequired,
         disabled: Boolean(el.disabled) ||
           el.getAttribute('aria-disabled') === 'true' ||
           Boolean(el.closest('fieldset[disabled]')) ||

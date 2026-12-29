@@ -832,6 +832,88 @@ def test_a_hidden_captcha_widget_is_not_a_blocking_challenge() -> None:
     asyncio.run(_read_passive_captcha_page())
 
 
+ASHBY_COMBOBOX_HTML = """
+<!doctype html>
+<html>
+  <head><title>Application</title></head>
+  <body>
+    <form>
+      <div class="ashby-application-form-field-entry"
+        data-field-path="_systemfield_location">
+        <label class="ashby-application-form-question-title _required_f7cvd_91"
+          for="_systemfield_location">City, State/Region</label>
+        <div class="inputContainer">
+          <input placeholder="Start typing..." role="combobox"
+            aria-expanded="false">
+        </div>
+      </div>
+      <div class="ashby-application-form-field-entry"
+        data-field-path="_systemfield_country">
+        <label class="ashby-application-form-question-title _required_f7cvd_91"
+          for="_systemfield_country">Country</label>
+        <div class="inputContainer">
+          <input placeholder="Start typing..." role="combobox"
+            aria-expanded="false">
+        </div>
+      </div>
+    </form>
+  </body>
+</html>
+"""
+
+
+async def _read_ashby_location_comboboxes() -> None:
+    session = BrowserSession(headless=True, channel=CHANNEL)
+    try:
+        await session.start()
+    except PlaywrightError as exc:
+        message = str(exc)
+        if (
+            "Executable doesn't exist" in message
+            or "does not support" in message
+            or "missing dependencies" in message
+            or "is not found" in message
+        ):
+            pytest.skip(f"Playwright browser unavailable: {message}")
+        raise
+
+    try:
+        page = session.page
+        await page.set_content(ASHBY_COMBOBOX_HTML)
+        tools = session.tools
+        inspection = await tools.inspect_page()
+        comboboxes = [
+            element
+            for element in inspection.elements
+            if element.role == "combobox"
+        ]
+
+        # Ashby points <label for> at an id the combobox never receives, and
+        # marks required with a class instead of an attribute. Reading the
+        # placeholder made both fields look like optional "Start typing..."
+        # widgets, so they were skipped and the employer rejected the submit.
+        assert [element.label for element in comboboxes] == [
+            "City, State/Region",
+            "Country",
+        ]
+        assert all(element.required for element in comboboxes)
+
+        observation = build_observation(inspection)
+        assert [
+            (field.label, field.kind, field.required, field.key)
+            for field in observation.fields
+        ] == [
+            ("City, State/Region", "combobox", True, "city state region:combobox"),
+            ("Country", "combobox", True, "country:combobox"),
+        ]
+    finally:
+        await session.close()
+
+
+def test_ashby_comboboxes_keep_their_labels_and_required_flag() -> None:
+    asyncio.run(_read_ashby_location_comboboxes())
+
+
 def test_a_hung_control_evaluate_is_bounded():
     # Locator.evaluate has no timeout of its own. A control inside a hung ad
     # frame used to stall a fill or a submit indefinitely.

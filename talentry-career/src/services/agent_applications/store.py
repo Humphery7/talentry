@@ -880,6 +880,26 @@ def retry(
     }
     if row["status"] not in allowed:
         raise InvalidState("This application cannot be retried.")
+    # Old validation errors describe the last attempt. Leaving them in the
+    # warning list makes the fresh run look broken even after the form is
+    # fixed, so drop messages that came from that submission's error list.
+    previous_errors = set(
+        (row.get("result") or {}).get("errors") or []
+    )
+    stale_phrases = (
+        "could not fill",
+        "stopped responding",
+        "needs corrections",
+        "required field",
+    )
+    warnings = [
+        warning
+        for warning in (row.get("warnings") or [])
+        if warning not in previous_errors
+        and not any(
+            phrase in str(warning).lower() for phrase in stale_phrases
+        )
+    ]
     conn.execute(
         """
         UPDATE agent_applications
@@ -888,6 +908,7 @@ def retry(
             approved_at = NULL,
             error = NULL,
             result = NULL,
+            warnings = %s,
             submitted_at = NULL,
             attempts = 0,
             run_after = now(),
@@ -896,7 +917,7 @@ def retry(
             updated_at = now()
         WHERE id = %s AND user_id = %s
         """,
-        (application_id, user_id),
+        (Jsonb(warnings), application_id, user_id),
     )
     event(conn, application_id, "retry", "The candidate retried.")
 

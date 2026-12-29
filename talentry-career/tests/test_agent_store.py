@@ -98,6 +98,38 @@ def test_sensitive_answer_stays_on_the_application_only():
     }
 
 
+def test_retry_clears_old_submission_errors_from_warnings() -> None:
+    row = {
+        "status": "pending_approval",
+        "warnings": [
+            "Targeted the CV to the role.",
+            "The form stopped responding, so I stopped filling it.",
+            "Your form needs corrections Missing entry for required field: City",
+            "Missing entry for required field: Country",
+            "City, State/Region",
+            "Country",
+        ],
+        "result": {
+            "outcome": "rejected",
+            "errors": [
+                "Your form needs corrections Missing entry for required field: City",
+                "City, State/Region",
+                "Country",
+            ],
+        },
+    }
+    conn = FakeConn(row)
+
+    store.retry(conn, UUID(int=1), UUID(int=2))
+
+    update = next(
+        params
+        for sql, params in conn.calls
+        if "UPDATE agent_applications" in sql
+    )
+    assert update[0].obj == ["Targeted the CV to the role."]
+
+
 def test_fact_answers_use_the_stable_fact_key():
     row = application_row(
         {
