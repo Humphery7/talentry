@@ -222,6 +222,18 @@ INSPECT_JS = r"""
         ? (el.type || '').toLowerCase()
         : (el.getAttribute('type') || '').toLowerCase();
       if (tag === 'input' && type === 'hidden') continue;
+      // Ashby renders yes/no questions as two aria-pressed buttons inside a
+      // role="group". Treat those as one radio group, otherwise the buttons
+      // are mistaken for navigation buttons and the question disappears.
+      const pressedGroup = (
+        (tag === 'button' || el.getAttribute('role') === 'button') &&
+        el.hasAttribute('aria-pressed') &&
+        el.closest('[role="group"], [role="radiogroup"]')
+      );
+      const role = pressedGroup
+        ? 'radio'
+        : (el.getAttribute('role') || null);
+      const effectiveType = pressedGroup ? 'radio' : type;
       let labelControl = null;
       if (tag === 'label') {
         const role = (el.getAttribute('role') || '').toLowerCase();
@@ -302,11 +314,12 @@ INSPECT_JS = r"""
         optionsTruncated = all.length > arg.maxOptions;
       }
       const ariaChecked = el.getAttribute('aria-checked');
+      const ariaPressed = el.getAttribute('aria-pressed');
       elements.push({
         id,
         tag,
-        type: (labelControl ? labelControl.type : type) || null,
-        role: el.getAttribute('role') || null,
+        type: (labelControl ? labelControl.type : effectiveType) || null,
+        role,
         label: label || null,
         question: questionOf(el) || null,
         name: el.getAttribute('name') || null,
@@ -332,7 +345,11 @@ INSPECT_JS = r"""
               ? Boolean(labelControl.checked)
               : (ariaChecked === 'true'
                   ? true
-                  : (ariaChecked === 'false' ? false : null))),
+                  : (ariaChecked === 'false'
+                      ? false
+                      : (ariaPressed === 'true'
+                          ? true
+                          : (ariaPressed === 'false' ? false : null))))),
         multiple: (tag === 'select' || fileInput)
           ? Boolean(el.multiple)
           : null,

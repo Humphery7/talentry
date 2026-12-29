@@ -178,6 +178,14 @@ def _field(element: ElementInfo, pos: int, key: str) -> FormField | None:
     )
 
 
+def _radio_option_label(element: ElementInfo) -> str:
+    # A custom group (Ashby yes/no buttons) puts the question label on every
+    # option; the option's own text is what distinguishes Yes from No.
+    return (
+        element.text or _label(element) or element.value or ""
+    ).strip()
+
+
 def _radio_field(
     elements: list[ElementInfo],
     pos: int,
@@ -194,11 +202,11 @@ def _radio_field(
     options = [
         FormOption(
             element_id=element.id,
-            value=_label(element) or element.value or "",
-            label=_label(element) or element.value or "",
+            value=_radio_option_label(element),
+            label=_radio_option_label(element),
         )
         for element in elements
-        if _label(element) or element.value
+        if _radio_option_label(element)
     ]
     selected = next(
         (option.label for option in options if _selected(elements, option)),
@@ -274,6 +282,13 @@ def build_observation(inspection: PageInspection) -> FormObservation:
     radios: dict[tuple[str, str], tuple[int, list[ElementInfo]]] = {}
 
     for pos, element in enumerate(inspection.elements):
+        if _is_radio(element):
+            key = _radio_key(element)
+            if key not in radios:
+                radios[key] = (pos, [])
+            radios[key][1].append(element)
+            continue
+
         button = _button(element)
         if button is not None:
             buttons.append(button)
@@ -289,13 +304,6 @@ def build_observation(inspection: PageInspection) -> FormObservation:
             )
             if control in native_controls:
                 continue
-
-        if _is_radio(element):
-            key = _radio_key(element)
-            if key not in radios:
-                radios[key] = (pos, [])
-            radios[key][1].append(element)
-            continue
 
         field = _field(element, pos, "")
         if field is None:

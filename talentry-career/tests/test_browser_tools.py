@@ -914,6 +914,98 @@ def test_ashby_comboboxes_keep_their_labels_and_required_flag() -> None:
     asyncio.run(_read_ashby_location_comboboxes())
 
 
+ASHBY_YESNO_HTML = """
+<!doctype html>
+<html>
+  <head><title>Application</title></head>
+  <body>
+    <form>
+      <div class="ashby-application-form-field-entry"
+        data-field-path="a202f90a-9790-4441-ab71-f6602943f320">
+        <label class="ashby-application-form-question-title _required_f7cvd_91"
+          for="a202f90a-9790-4441-ab71-f6602943f320">
+          Are you in an European time zone?
+        </label>
+        <div role="group" class="ashby-application-form-input-yesno">
+          <button type="button" aria-pressed="false" data-option="yes"
+            onclick="for (const b of this.parentElement.querySelectorAll('button'))
+              b.setAttribute('aria-pressed', b === this ? 'true' : 'false')">
+            Yes
+          </button>
+          <button type="button" aria-pressed="false" data-option="no"
+            onclick="for (const b of this.parentElement.querySelectorAll('button'))
+              b.setAttribute('aria-pressed', b === this ? 'true' : 'false')">
+            No
+          </button>
+          <input type="checkbox" style="display:none">
+        </div>
+      </div>
+      <button type="submit">Submit Application</button>
+    </form>
+  </body>
+</html>
+"""
+
+
+async def _read_ashby_yesno_group() -> None:
+    session = BrowserSession(headless=True, channel=CHANNEL)
+    try:
+        await session.start()
+    except PlaywrightError as exc:
+        message = str(exc)
+        if (
+            "Executable doesn't exist" in message
+            or "does not support" in message
+            or "missing dependencies" in message
+            or "is not found" in message
+        ):
+            pytest.skip(f"Playwright browser unavailable: {message}")
+        raise
+
+    try:
+        page = session.page
+        await page.set_content(ASHBY_YESNO_HTML)
+        tools = session.tools
+        observation = build_observation(await tools.inspect_page())
+
+        # The two toggle buttons are one required Yes/No field, not two
+        # ordinary buttons. Ashby marks the shared question label required and
+        # records the choice on aria-pressed instead of a native radio input.
+        fields = [
+            field
+            for field in observation.fields
+            if field.label == "Are you in an European time zone?"
+        ]
+        assert len(fields) == 1
+        question = fields[0]
+        assert question.kind == "radio"
+        assert question.action == "click"
+        assert question.required is True
+        assert [option.label for option in question.options] == ["Yes", "No"]
+        assert [button.text for button in observation.buttons] == [
+            "Submit Application"
+        ]
+
+        result = await tools.click_element(question.options[0].element_id)
+        assert result.ok, result.message
+        refreshed = build_observation(await tools.inspect_page())
+        answered = next(
+            field
+            for field in refreshed.fields
+            if field.label == "Are you in an European time zone?"
+        )
+        assert answered.value == "Yes"
+        assert await page.locator('[data-option="yes"]').get_attribute(
+            "aria-pressed"
+        ) == "true"
+    finally:
+        await session.close()
+
+
+def test_ashby_yesno_buttons_become_a_required_radio_field() -> None:
+    asyncio.run(_read_ashby_yesno_group())
+
+
 def test_a_hung_control_evaluate_is_bounded():
     # Locator.evaluate has no timeout of its own. A control inside a hung ad
     # frame used to stall a fill or a submit indefinitely.
