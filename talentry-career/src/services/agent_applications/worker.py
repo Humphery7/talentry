@@ -226,7 +226,6 @@ class Worker:
     ) -> None:
         agent: Agent | None = None
         application_id = application["id"]
-        status = application["status"]
         try:
             async with BrowserSession(
                 storage_state=application.get("browser_state")
@@ -237,10 +236,9 @@ class Worker:
                     raise NeedsManual(
                         "This job has no application URL."
                     )
-                if status == "submitting":
-                    outcome = await agent.submit(url)
-                else:
-                    outcome = await agent.prepare(url)
+                outcome = await self.run_agent(
+                    conn, agent, application, url
+                )
                 self.notify(conn, application, outcome)
         except NeedsManual as exc:
             await self.manual(conn, agent, application, str(exc))
@@ -276,6 +274,40 @@ class Worker:
         except Exception as exc:
             log.exception("Application %s failed.", application_id)
             await self.failed(conn, agent, application, exc)
+
+    async def run_agent(
+        self,
+        conn: psycopg.Connection,
+        agent: Agent,
+        application: dict[str, Any],
+        url: str,
+    ) -> str:
+        if application["status"] != "submitting":
+            return await agent.prepare(url)
+        try:
+            return await agent.submit(url)
+        except FormChanged as exc:
+            # The form gained required fields after the candidate approved
+            # it. Throwing them into a dead-end review gave no way to answer
+            # them, so prepare the form again: those fields become questions
+            # or get filled from the answers on file, and the candidate gets
+            # a fresh approval screen.
+            agent.log(
+                "review",
+                f"The form changed before submission: {exc} "
+                "Checking what it needs now.",
+            )
+            conn.execute(
+                """
+                UPDATE agent_applications
+                SET approved_snapshot = NULL,
+                    approved_at = NULL,
+                    updated_at = now()
+                WHERE id = %s
+                """,
+                (application["id"],),
+            )
+            return await agent.prepare(url)
 
     async def manual(
         self,

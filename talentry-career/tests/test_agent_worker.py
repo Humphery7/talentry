@@ -64,6 +64,61 @@ def test_a_submit_that_cannot_be_read_is_not_reported_as_a_failure(monkeypatch):
     assert "second time" in error
 
 
+def test_a_form_change_before_submit_reprepares_to_ask_for_new_fields():
+    import asyncio
+
+    from services.agent_applications import worker as worker_module
+    from services.agent_applications.agent import FormChanged
+
+    class AgentStub:
+        def __init__(self) -> None:
+            self.calls: list[tuple[str, str]] = []
+            self.logged: list[tuple[str, str]] = []
+
+        async def submit(self, url: str) -> str:
+            self.calls.append(("submit", url))
+            raise FormChanged(
+                "The site now requires: “City, State/Region”, “Country”."
+            )
+
+        async def prepare(self, url: str) -> str:
+            self.calls.append(("prepare", url))
+            return "needs_input"
+
+        def log(self, kind: str, message: str) -> None:
+            self.logged.append((kind, message))
+
+    class Conn:
+        def __init__(self) -> None:
+            self.sql: list[tuple[str, object]] = []
+
+        def execute(
+            self, sql: str, params: object = None
+        ) -> object:
+            self.sql.append((sql, params))
+            return None
+
+    url = "https://jobs.ashbyhq.com/cantina/job/application"
+    agent = AgentStub()
+    conn = Conn()
+    worker = worker_module.Worker()
+
+    outcome = asyncio.run(
+        worker.run_agent(
+            conn,
+            agent,
+            {"id": "app-1", "status": "submitting"},
+            url,
+        )
+    )
+
+    assert outcome == "needs_input"
+    assert agent.calls == [("submit", url), ("prepare", url)]
+    assert conn.sql
+    assert "approved_snapshot = NULL" in conn.sql[0][0]
+    assert "requires" in agent.logged[0][1]
+
+
 def test_one_line_keeps_only_the_cause():
     from services.agent_applications.worker import one_line
 

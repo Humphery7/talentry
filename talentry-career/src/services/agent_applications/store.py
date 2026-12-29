@@ -863,6 +863,31 @@ def approve(
     return snapshot
 
 
+_STALE_WARNING_PHRASES = (
+    "could not fill",
+    "stopped responding",
+    "needs corrections",
+    "required field",
+)
+
+
+def without_submission_errors(
+    warnings: list[str] | None,
+    result: dict[str, Any] | None,
+) -> list[str]:
+    """Drop warning lines that describe a previous failed submit."""
+    previous_errors = set((result or {}).get("errors") or [])
+    return [
+        warning
+        for warning in (warnings or [])
+        if warning not in previous_errors
+        and not any(
+            phrase in str(warning).lower()
+            for phrase in _STALE_WARNING_PHRASES
+        )
+    ]
+
+
 def retry(
     conn: psycopg.Connection,
     application_id: UUID | str,
@@ -880,26 +905,10 @@ def retry(
     }
     if row["status"] not in allowed:
         raise InvalidState("This application cannot be retried.")
-    # Old validation errors describe the last attempt. Leaving them in the
-    # warning list makes the fresh run look broken even after the form is
-    # fixed, so drop messages that came from that submission's error list.
-    previous_errors = set(
-        (row.get("result") or {}).get("errors") or []
+    warnings = without_submission_errors(
+        row.get("warnings"),
+        row.get("result"),
     )
-    stale_phrases = (
-        "could not fill",
-        "stopped responding",
-        "needs corrections",
-        "required field",
-    )
-    warnings = [
-        warning
-        for warning in (row.get("warnings") or [])
-        if warning not in previous_errors
-        and not any(
-            phrase in str(warning).lower() for phrase in stale_phrases
-        )
-    ]
     conn.execute(
         """
         UPDATE agent_applications

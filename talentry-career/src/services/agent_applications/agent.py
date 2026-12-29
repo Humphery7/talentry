@@ -673,11 +673,9 @@ class Agent:
         ]
         # The old failure text is re-derived too. Leaving it in "Please check"
         # made a fixed field look broken after a retry.
-        self.warnings = [
-            warning
-            for warning in self.warnings
-            if "could not fill" not in warning.lower()
-        ]
+        self.warnings = store.without_submission_errors(
+            self.warnings, self.app.get("result")
+        )
         for key, entry in list(self.fields.items()):
             if entry.status != "failed":
                 continue
