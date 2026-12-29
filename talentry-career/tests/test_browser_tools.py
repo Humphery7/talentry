@@ -1006,6 +1006,85 @@ def test_ashby_yesno_buttons_become_a_required_radio_field() -> None:
     asyncio.run(_read_ashby_yesno_group())
 
 
+ASHBY_NATIVE_RADIO_HTML = """
+<!doctype html>
+<html>
+  <head><title>Application</title></head>
+  <body>
+    <form>
+      <fieldset class="ashby-application-form-field-entry">
+        <label class="ashby-application-form-question-title _required_f7cvd_91"
+          for="auth-question">
+          Are you legally authorized to work in the UK?
+        </label>
+        <div>
+          <input id="auth-0" type="radio" name="auth" value="yes" required>
+          <label for="auth-0">Yes</label>
+        </div>
+        <div>
+          <input id="auth-1" type="radio" name="auth" value="no" required>
+          <label for="auth-1">No</label>
+        </div>
+      </fieldset>
+      <button type="submit">Submit Application</button>
+    </form>
+  </body>
+</html>
+"""
+
+
+async def _read_ashby_native_radio_group() -> None:
+    session = BrowserSession(headless=True, channel=CHANNEL)
+    try:
+        await session.start()
+    except PlaywrightError as exc:
+        message = str(exc)
+        if (
+            "Executable doesn't exist" in message
+            or "does not support" in message
+            or "missing dependencies" in message
+            or "is not found" in message
+        ):
+            pytest.skip(f"Playwright browser unavailable: {message}")
+        raise
+
+    try:
+        page = session.page
+        await page.set_content(ASHBY_NATIVE_RADIO_HTML)
+        tools = session.tools
+        observation = build_observation(await tools.inspect_page())
+
+        # The inspector reports both the native radio inputs and their option
+        # labels. Only the input group may become a field; counting the labels
+        # as a second group made a filled answer look blank on the page.
+        fields = [
+            field
+            for field in observation.fields
+            if field.kind == "radio"
+        ]
+        assert len(fields) == 1
+        question = fields[0]
+        assert question.label == (
+            "Are you legally authorized to work in the UK?"
+        )
+        assert question.action == "radio"
+        assert [option.label for option in question.options] == ["Yes", "No"]
+
+        result = await tools.set_checked(question.options[1].element_id, True)
+        assert result.ok, result.message
+        refreshed = build_observation(await tools.inspect_page())
+        answered = next(
+            field for field in refreshed.fields if field.kind == "radio"
+        )
+        assert answered.value == "No"
+    finally:
+        await session.close()
+
+
+def test_native_radio_labels_do_not_create_a_duplicate_group() -> None:
+    asyncio.run(_read_ashby_native_radio_group())
+
+
 def test_a_hung_control_evaluate_is_bounded():
     # Locator.evaluate has no timeout of its own. A control inside a hung ad
     # frame used to stall a fill or a submit indefinitely.

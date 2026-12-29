@@ -282,6 +282,17 @@ def build_observation(inspection: PageInspection) -> FormObservation:
     radios: dict[tuple[str, str], tuple[int, list[ElementInfo]]] = {}
 
     for pos, element in enumerate(inspection.elements):
+        if element.tag == "label" and (element.type or "").lower() in {
+            "checkbox",
+            "radio",
+        }:
+            control = (
+                (element.label or "").strip().lower(),
+                (element.type or "").lower(),
+            )
+            if control in native_controls:
+                continue
+
         if _is_radio(element):
             key = _radio_key(element)
             if key not in radios:
@@ -293,17 +304,6 @@ def build_observation(inspection: PageInspection) -> FormObservation:
         if button is not None:
             buttons.append(button)
             continue
-
-        if element.tag == "label" and (element.type or "").lower() in {
-            "checkbox",
-            "radio",
-        }:
-            control = (
-                (element.label or "").strip().lower(),
-                (element.type or "").lower(),
-            )
-            if control in native_controls:
-                continue
 
         field = _field(element, pos, "")
         if field is None:
